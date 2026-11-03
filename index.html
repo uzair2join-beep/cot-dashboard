@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CFTC COT Dashboard</title>
+<meta name="description" content="Weekly CFTC Commitments of Traders positioning for financial and commodity futures." />
+<script src="https://cdn.tailwindcss.com"></script>
+<script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-is@18.3.1/umd/react-is.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js"></script>
+<script crossorigin src="https://unpkg.com/recharts@2.12.7/umd/Recharts.js"></script>
+<script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"></script>
+<style>
+  body { background: #0f172a; margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+</style>
+</head>
+<body>
+<div id="root">
+  <p style="color:#cbd5e1;padding:24px">Loading the COT dashboard...</p>
+</div>
+<noscript><p style="color:#cbd5e1;padding:24px">This dashboard needs JavaScript enabled.</p></noscript>
+
+<script type="text/babel" data-presets="react">
+if (!window.React || !window.ReactDOM || !window.Recharts) {
+  document.getElementById('root').innerHTML = '<p style="color:#fca5a5;padding:24px">The chart libraries did not load. Check your internet connection and reload the page.</p>';
+  throw new Error('Libraries missing');
+}
+
+const { useState, useEffect } = React;
+const { BarChart, Bar, LineChart, Line, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine } = Recharts;
+
+// Browser storage (kept on this device only)
+const store = {
+  get: k => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage full or blocked */ } },
+};
+
+// CFTC public reporting datasets (verified): TFF Futures Only and Disaggregated Futures Only
+const DATASET = { fin: 'gpe5-46if', com: '72hh-3qpy' };
+const LIMITS = { fin: 320, com: 320 }; // rows per dataset (about 60 weeks for each of five markets)
+const KEEP_WEEKS = 60;
+const AUTO_CHECK_MIN = 30; // while the page is open, check for a new report every 30 minutes
+
+// Column names follow the CFTC variable lists (verified): TFF uses Dealer / Asset_Mgr / Lev_Money, Disaggregated uses Prod_Merc / Swap / M_Money
+const CATS_FIN = [
+  { n: 'Dealer/Intermediary', l: /^dealer_positions_long(_all)?$/, s: /^dealer_positions_short(_all)?$/ },
+  { n: 'Asset Manager', l: /^asset_mgr_positions_long(_all)?$/, s: /^asset_mgr_positions_short(_all)?$/ },
+  { n: 'Leveraged Funds', l: /^lev_money_positions_long(_all)?$/, s: /^lev_money_positions_short(_all)?$/ },
+  { n: 'Other Reportables', l: /^other_rept_positions_long(_all)?$/, s: /^other_rept_positions_short(_all)?$/ },
+  { n: 'Nonreportable', l: /^nonrept_positions_long(_all)?$/, s: /^nonrept_positions_short(_all)?$/ },
+];
+const CATS_COM = [
+  { n: 'Producer/Merchant', l: /^prod_merc_positions_long(_all)?$/, s: /^prod_merc_positions_short(_all)?$/ },
+  { n: 'Swap Dealers', l: /^swap_+positions_long(_all)?$/, s: /^swap_+positions_short(_all)?$/ },
+  { n: 'Managed Money', l: /^m_money_positions_long(_all)?$/, s: /^m_money_positions_short(_all)?$/ },
+  { n: 'Other Reportables', l: /^other_rept_positions_long(_all)?$/, s: /^other_rept_positions_short(_all)?$/ },
+  { n: 'Nonreportable', l: /^nonrept_positions_long(_all)?$/, s: /^nonrept_positions_short(_all)?$/ },
+];
+const CAT_COLORS = ['#ef4444', '#22c55e', '#3b82f6', '#a78bfa', '#94a3b8'];
+
+// "Positions" row layouts. Spreading is counted on both sides, so total long and total short each equal open interest.
+const LAYOUTS = {
+  fin: { n: 14, cat: [[0, 1], [3, 4], [6, 7], [9, 10], [12, 13]], longs: [0, 2, 3, 5, 6, 8, 9, 11, 12], shorts: [1, 2, 4, 5, 7, 8, 10, 11, 13] },
+  com: { n: 13, cat: [[0, 1], [2, 3], [5, 6], [8, 9], [11, 12]], longs: [0, 2, 4, 5, 7, 8, 10, 11], shorts: [1, 3, 4, 6, 7, 9, 10, 12] },
+};
+
+// ---------- Offline fallback: reports copied from the official CFTC pages ----------
+// pos = "Positions" row, chg = "Changes in Commitments" row, coi = change in open interest. Each report also gives the prior week (pos minus chg).
+const SEED_DATE = '2026-10-13';
+const SEED = {
+  EUR: { oi: 874541, coi: 4250, pos: [55346, 220109, 9424, 502676, 302758, 42847, 120021, 188022, 29164, 26801, 20303, 3696, 84566, 58218], chg: [7159, -4592, -494, 3227, -6810, 4019, -15346, 8394, 3392, 1554, -1358, -90, 829, 1789] },
+  SPX: { oi: 1931607, coi: -620, pos: [200960, 803318, 49131, 1110384, 194549, 96043, 121404, 530130, 46956, 62418, 73497, 302, 244009, 137681], chg: [-205, 1312, 7002, 3667, -5553, -3280, 8181, 1820, -1480, -10369, -982, -28, -4108, 569] },
+  NQ: { oi: 279515, coi: -4071, pos: [48575, 126507, 3012, 112604, 37281, 5238, 48106, 59699, 8647, 10809, 7911, 5, 42519, 31215], chg: [-256, 5114, 136, 877, -648, 702, -3243, -10862, 1838, -4618, 137, 5, 488, -493] },
+  YM: { oi: 90364, coi: -5212, pos: [41582, 60031, 539, 17088, 6215, 2051, 14651, 11842, 285, 646, 200, 0, 13522, 9201], chg: [-21, -3426, 139, -6127, 2622, 639, 990, -5986, -175, 103, 200, 0, -760, 775] },
+};
+const SEED_DATE_2 = '2026-10-20';
+const SEED_20 = {
+  EUR: { oi: 877940, coi: 3399, pos: [57445, 213163, 8280, 499827, 309406, 44704, 124951, 193791, 26650, 26117, 21609, 4202, 85764, 56135], chg: [2099, -6946, -1144, -2849, 6648, 1857, 4930, 5769, -2514, -684, 1306, 506, 1198, -2083] },
+  SPX: { oi: 1935470, coi: 3863, pos: [184740, 821671, 51346, 1101642, 200265, 103536, 135034, 506279, 54877, 58950, 60900, 328, 245017, 136268], chg: [-16220, 18353, 2215, -8742, 5716, 7493, 13630, -23851, 7921, -3468, -12597, 26, 1008, -1413] },
+  NQ: { oi: 272462, coi: -7053, pos: [38475, 132597, 3549, 109985, 32195, 4946, 51749, 50799, 9142, 13012, 10480, 0, 41604, 28754], chg: [-10100, 6090, 537, -2619, -5086, -292, 3643, -8900, 495, 2203, 2569, -5, -915, -2461] },
+  YM: { oi: 90022, coi: -342, pos: [41827, 54980, 432, 18435, 5369, 2858, 13511, 15478, 370, 666, 0, 0, 11923, 10535], chg: [245, -5051, -107, 1347, -846, 807, -1140, 3636, 85, 20, -200, 0, -1599, 1334] },
+  GC: { oi: 402279, coi: 5934, pos: [19715, 34498, 17737, 238536, 22079, 120970, 16764, 38634, 116172, 20513, 15565, 51407, 15690], chg: [1329, -2325, 3761, 466, 22, -3777, -894, 5077, -4381, 750, 3227, 676, -389] },
+  SI: { oi: 113992, coi: 5559, pos: [5046, 20075, 25788, 47935, 4489, 16180, 12675, 10767, 18395, 2105, 6151, 27176, 9795], chg: [148, -624, 1681, 187, 100, 378, 2492, 2405, -197, 525, 336, 708, 138] },
+  CL: { oi: 1835144, coi: -65035, pos: [625697, 266129, 130922, 606648, 134294, 163413, 127226, 272416, 171699, 118561, 260667, 76036, 49203], chg: [-35274, -41699, 4175, 1423, -6617, -8560, -4173, -14271, -981, 5650, 596, -4103, -5944] },
+  ZC: { oi: 1835658, coi: -9602, pos: [415001, 943745, 292431, 24767, 71520, 297797, 133374, 293294, 185158, 62892, 131945, 148512, 174121], chg: [9656, -62089, -7953, -2086, 30, -32447, 49555, 4953, 3545, -6779, 9497, 3117, -2683] },
+};
+const SEED_HIST = {
+  EUR: [
+    { d: '2026-09-29', oi: 853959, coi: 32270, pos: [47546, 259712, 7214, 500353, 279750, 43567, 124857, 164122, 19175, 27547, 19398, 3635, 80065, 57386], chg: [-1162, -9948, 2524, 18124, 14004, 305, 10706, 23277, -41, 1869, 1516, -7, -48, 640] },
+    { d: '2026-09-15', oi: 920035, coi: -22429, pos: [41113, 299193, 5144, 486435, 234737, 43899, 103260, 131416, 23388, 24818, 17063, 3579, 188399, 161616], chg: [-13244, -16618, -73160, 1992, 972, -1665, 8452, 3323, -37719, 231, 651, -2934, 95618, 104721] },
+    { d: '2026-09-01', oi: 865412, coi: 46888, pos: [54643, 322221, 46004, 468254, 205001, 60295, 96137, 134310, 23872, 23850, 15004, 6687, 85670, 52018], chg: [1779, 776, 33942, 6449, 4622, -1418, 5216, 5030, 2008, -49, 707, 98, -1137, 1123] },
+    { d: '2026-08-18', oi: 804940, coi: 3056, pos: [53199, 277471, 11568, 451575, 214149, 59975, 90140, 147856, 21092, 24290, 14761, 6658, 86443, 51410], chg: [-522, 17714, 387, 744, -11293, 2057, 3387, 503, -7418, 1013, 1924, -149, 3557, -669] },
+    { d: '2026-08-04', oi: 799909, coi: -19897, pos: [51250, 255728, 10212, 445903, 226641, 54967, 95389, 147594, 31829, 22715, 11923, 6691, 80953, 54324], chg: [-25424, 3538, -575, -3288, -13224, 4129, 2717, -10276, 703, -326, -463, -237, 2404, -3492] },
+  ],
+  SPX: [
+    { d: '2026-09-29', oi: 1895922, coi: 5269, pos: [178591, 785579, 42347, 1104434, 200431, 96265, 125453, 497942, 46125, 55473, 87217, 371, 246863, 139645], chg: [10459, -16756, 1266, -14221, 16231, 3185, 5320, 2235, -3191, 5852, 8570, -77, -3324, -6194] },
+    { d: '2026-09-15', oi: 2446519, coi: 374683, pos: [220012, 922950, 237994, 1142075, 237391, 173217, 161176, 454319, 164451, 62588, 62461, 566, 284440, 193170], chg: [6828, 24424, 137725, -11230, -3553, 88189, 5659, -42302, 120395, 6124, -5971, 15, 20978, 55761] },
+    { d: '2026-09-01', oi: 2046914, coi: 1245, pos: [201959, 922706, 78979, 1156793, 222613, 86481, 165311, 482875, 42884, 57147, 63070, 661, 256699, 146645], chg: [-5318, -45607, 17680, -9291, 9757, 643, 14785, 17145, -273, -3130, -6254, 138, -13989, 8016] },
+    { d: '2026-08-18', oi: 2072358, coi: -47148, pos: [219986, 1004401, 57027, 1165359, 204793, 83194, 166291, 447693, 56934, 54636, 73498, 401, 268530, 144417], chg: [3823, 8606, -4378, 10659, -1426, -11809, -39453, -38497, -4486, 2599, 1898, -70, -4033, 3014] },
+    { d: '2026-08-04', oi: 2116079, coi: 131671, pos: [236175, 953001, 57426, 1162320, 225287, 91524, 206039, 536038, 43339, 52902, 54744, 866, 265488, 153854], chg: [70074, 29706, 4001, 3079, 10816, -2887, 50075, 82598, -3913, 3416, 2033, 106, 7720, 9211] },
+  ],
+  NQ: [
+    { d: '2026-09-29', oi: 270554, coi: -15767, pos: [49079, 107321, 3041, 108558, 38814, 4654, 48150, 72873, 6073, 11001, 8124, 0, 39998, 29654], chg: [-8433, -8595, 1145, 2318, 4794, -628, -5883, -11843, 919, -4589, -212, -4, -612, -1343] },
+    { d: '2026-09-15', oi: 325784, coi: 30633, pos: [52437, 131666, 30082, 105199, 38388, 5172, 52680, 59067, 19416, 11407, 7742, 0, 49391, 34251], chg: [-6104, 6413, 23627, -5853, 2862, 1098, 5006, -20479, 11146, -1277, -2007, 0, 2990, 7973] },
+    { d: '2026-09-01', oi: 300140, coi: -1847, pos: [58239, 137013, 8248, 108397, 36520, 5302, 55361, 69453, 5135, 11386, 9927, 0, 48072, 28542], chg: [-1016, 14510, 1666, -1003, 336, 500, 3520, -23620, 435, -2485, 223, 0, -3464, 4103] },
+    { d: '2026-08-18', oi: 297931, coi: 15269, pos: [62420, 97462, 7156, 105786, 37454, 6466, 45490, 107261, 6363, 15391, 9673, 49, 48810, 26047], chg: [-2985, 34954, 822, 1536, -5131, 1778, 10941, -16413, -2312, 3742, 760, 49, 1698, 762] },
+    { d: '2026-08-04', oi: 303624, coi: 8843, pos: [71439, 62690, 5740, 99819, 35460, 5041, 57097, 135430, 10951, 13715, 7687, 57, 39765, 40568], chg: [16958, -19372, -773, -7108, 5292, 1005, -4136, 15899, 1865, 3361, -3579, 57, -2386, 8449] },
+  ],
+  YM: [
+    { d: '2026-09-29', oi: 88098, coi: 11, pos: [41754, 57510, 435, 18842, 3907, 2361, 9498, 14954, 382, 543, 250, 0, 14283, 8299], chg: [1989, 850, -262, -1186, -1904, 75, -22, 1325, 176, -2, 250, 0, -757, -499] },
+    { d: '2026-09-15', oi: 101191, coi: 12077, pos: [43570, 53091, 8473, 16814, 8880, 1084, 9139, 11576, 6695, 539, 550, 0, 14877, 10842], chg: [-984, -108, 7848, -109, 548, -610, -767, -2589, 6565, 230, 300, 0, -96, 123] },
+    { d: '2026-09-01', oi: 86927, coi: -1527, pos: [43825, 51139, 621, 15318, 9791, 593, 10471, 12202, 389, 249, 250, 0, 15461, 11942], chg: [-407, -2588, 143, -1517, -1532, 39, 597, 693, -41, -6, 0, 0, -335, 1759] },
+    { d: '2026-08-18', oi: 90072, coi: 228, pos: [43420, 54456, 606, 14879, 12418, 509, 13568, 11533, 354, 449, 250, 0, 16287, 9946], chg: [288, -2078, 260, -1919, 3649, -1411, 2423, -819, 226, 204, 250, 0, 157, 151] },
+    { d: '2026-08-04', oi: 91653, coi: 8640, pos: [40781, 52017, 308, 15524, 6921, 2547, 15439, 18552, 658, 218, 0, 0, 16178, 10650], chg: [3288, 2973, 27, 323, -2115, 733, 3714, 5633, 70, 0, 0, 0, 485, 1319] },
+  ],
+};
+
+// likes: upper-case name prefixes (server-side filter for the API). test: client-side match.
+const MARKETS = [
+  { k: 'EUR', group: 'financial', type: 'fin', name: 'Euro FX', cat: 'Currency', exch: 'CME', test: /^EURO FX - /i, likes: ['EURO FX - '], spec: 'Leveraged Funds', cycle: 'q' },
+  { k: 'SPX', group: 'financial', type: 'fin', name: 'S&P 500 E-Mini', cat: 'Stock Index', exch: 'CME', test: /^E-MINI S&P 500 - /i, likes: ['E-MINI S&P 500 - '], spec: 'Leveraged Funds', cycle: 'q' },
+  { k: 'NQ', group: 'financial', type: 'fin', name: 'Nasdaq-100 E-Mini', cat: 'Stock Index', exch: 'CME', test: /^NASDAQ MINI - /i, likes: ['NASDAQ MINI - '], spec: 'Leveraged Funds', cycle: 'q' },
+  { k: 'YM', group: 'financial', type: 'fin', name: 'Dow E-Mini ($5)', cat: 'Stock Index', exch: 'CBOT', test: /^DJIA x \$5 - /i, likes: ['DJIA X $5 - '], spec: 'Leveraged Funds', cycle: 'q' },
+  { k: 'BTC', group: 'financial', type: 'fin', name: 'Micro Bitcoin', cat: 'Cryptocurrency', exch: 'CME', test: /^MICRO BITCOIN - /i, likes: ['MICRO BITCOIN - '], spec: 'Leveraged Funds', cycle: 'm' },
+  { k: 'GC', group: 'commodities', type: 'com', name: 'Gold', cat: 'Precious Metal', exch: 'COMEX', test: /^GOLD - COMMODITY EXCHANGE/i, likes: ['GOLD - COMMODITY EXCHANGE'], spec: 'Managed Money', cycle: 'm' },
+  { k: 'SI', group: 'commodities', type: 'com', name: 'Silver', cat: 'Precious Metal', exch: 'COMEX', test: /^SILVER - COMMODITY EXCHANGE/i, likes: ['SILVER - COMMODITY EXCHANGE'], spec: 'Managed Money', cycle: 'm' },
+  { k: 'CL', group: 'commodities', type: 'com', name: 'Crude Oil WTI', cat: 'Energy', exch: 'NYMEX', test: /^(WTI-PHYSICAL|CRUDE OIL, LIGHT SWEET) - NEW YORK MERCANTILE/i, likes: ['WTI-PHYSICAL - NEW YORK MERCANTILE', 'CRUDE OIL, LIGHT SWEET - NEW YORK MERCANTILE'], spec: 'Managed Money', cycle: 'm' },
+  { k: 'NG', group: 'commodities', type: 'com', name: 'Natural Gas', cat: 'Energy', exch: 'NYMEX', test: /^NAT GAS NYME - /i, likes: ['NAT GAS NYME - '], spec: 'Managed Money', cycle: 'm' },
+  { k: 'ZC', group: 'commodities', type: 'com', name: 'Corn', cat: 'Agriculture', exch: 'CBOT', test: /^CORN - CHICAGO BOARD OF TRADE/i, likes: ['CORN - CHICAGO BOARD OF TRADE'], spec: 'Managed Money', cycle: 'm' },
+];
+
+const LARGE_OI_MOVE = 8; // % week-over-week move treated as unusual
+
+const str = v => (v === undefined || v === null ? '' : String(v));
+const fmt = n => (n === null || n === undefined || !isFinite(n) ? 'n/a' : Math.round(n).toLocaleString());
+const fmtSigned = n => (n === null || n === undefined || !isFinite(n) ? 'n/a' : `${n > 0 ? '+' : ''}${Math.round(n).toLocaleString()}`);
+
+const whereFor = likes => likes.map(l => `upper(market_and_exchange_names) like '${l.replace(/'/g, "''")}%'`).join(' OR ');
+const buildUrl = type => `https://publicreporting.cftc.gov/resource/${DATASET[type]}.json?$where=${encodeURIComponent(whereFor(MARKETS.filter(m => m.type === type).flatMap(m => m.likes)))}&$order=${encodeURIComponent('report_date_as_yyyy_mm_dd DESC')}&$limit=${LIMITS[type]}`;
+
+const pickNum = (row, re) => {
+  const k = Object.keys(row).find(x => re.test(x));
+  return k ? parseFloat(row[k]) : NaN;
+};
+
+// Minimal CSV reader (pasted CSV is accepted as well as JSON)
+const parseCsv = text => {
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') { cell += '"'; i++; } else q = false;
+      } else cell += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else if (ch !== '\r') cell += ch;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+};
+
+const rowsFromText = text => {
+  const s = text.trim();
+  const a = s.indexOf('[');
+  const b = s.lastIndexOf(']');
+  if (a >= 0 && b > a) {
+    try { return JSON.parse(s.slice(a, b + 1)); } catch (e) { /* fall through to CSV */ }
+  }
+  const t = parseCsv(s);
+  if (t.length < 2) return [];
+  const head = t[0].map(h => h.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, ''));
+  return t.slice(1).filter(r => r.length === head.length).map(r => {
+    const o = {};
+    head.forEach((h, i) => { o[h] = r[i]; });
+    return o;
+  });
+};
+
+// Raw CFTC rows (API or pasted data) into weekly series per market. src: 'api' or 'paste'.
+const buildSeries = (rows, src) => {
+  const out = {};
+  MARKETS.forEach(mk => {
+    const cats = mk.type === 'fin' ? CATS_FIN : CATS_COM;
+    const mine = rows.filter(r => r && mk.test.test(str(r.market_and_exchange_names)));
+    if (!mine.length) return;
+    const byCode = {};
+    mine.forEach(r => {
+      const c = str(r.cftc_contract_market_code).trim();
+      if (!byCode[c]) byCode[c] = [];
+      byCode[c].push(r);
+    });
+    const dateOf = r => {
+      const dk = Object.keys(r).find(x => /^report_date_as_yyyy/i.test(x));
+      return dk ? str(r[dk]).slice(0, 10) : '';
+    };
+    const best = Object.values(byCode).sort((a, b) => {
+      const la = a.map(dateOf).sort().pop() || '';
+      const lb = b.map(dateOf).sort().pop() || '';
+      if (la !== lb) return la < lb ? 1 : -1;
+      return b.length - a.length;
+    })[0];
+    const seen = {};
+    const weeks = best
+      .map(r => {
+        const oi = pickNum(r, /^open_interest(_all)?$/);
+        const c = {};
+        let ok = true;
+        cats.forEach(ct => {
+          const l = pickNum(r, ct.l);
+          const s = pickNum(r, ct.s);
+          if (!isFinite(l) || !isFinite(s)) ok = false;
+          c[ct.n] = { l, s };
+        });
+        return { d: dateOf(r), oi, c, ok, src };
+      })
+      .filter(w => {
+        if (!w.d || !isFinite(w.oi) || !w.ok || seen[w.d]) return false;
+        seen[w.d] = true;
+        return true;
+      })
+      .sort((a, b) => (a.d < b.d ? -1 : 1))
+      .slice(-KEEP_WEEKS);
+    if (weeks.length >= 1) out[mk.k] = { weeks };
+  });
+  return out;
+};
+
+// Newer sources replace older ones for the same report date
+const mergeWeeks = (oldW, newW) => {
+  const map = {};
+  oldW.forEach(w => { map[w.d] = w; });
+  newW.forEach(w => { map[w.d] = w; });
+  return Object.values(map).sort((a, b) => (a.d < b.d ? -1 : 1)).slice(-KEEP_WEEKS);
+};
+
+// Build a week from a "Positions" row; both sums must equal open interest or the week is rejected
+const makeWeek = (type, pos, oi, d) => {
+  const cfg = LAYOUTS[type];
+  const cats = type === 'fin' ? CATS_FIN : CATS_COM;
+  if (!cfg || pos.length !== cfg.n || pos.some(x => !isFinite(x) || x < 0) || !isFinite(oi) || oi <= 0) return null;
+  const sum = idx => idx.reduce((a, i) => a + pos[i], 0);
+  if (Math.abs(sum(cfg.longs) - oi) > 3 || Math.abs(sum(cfg.shorts) - oi) > 3) return null;
+  const c = {};
+  cats.forEach((ct, i) => { c[ct.n] = { l: pos[cfg.cat[i][0]], s: pos[cfg.cat[i][1]] }; });
+  return { d, oi, c, ok: true, src: 'seed' };
+};
+
+const seedWeeks = k => {
+  const mkt = MARKETS.find(m => m.k === k);
+  if (!mkt) return [];
+  const prevOf = d => new Date(Date.parse(`${d}T00:00:00Z`) - 7 * 86400000).toISOString().slice(0, 10);
+  const out = [];
+  const add = (s, d) => {
+    if (!s) return;
+    out.push(makeWeek(mkt.type, s.pos.slice(), s.oi, d));
+    out.push(makeWeek(mkt.type, s.pos.map((x, i) => x - s.chg[i]), s.oi - s.coi, prevOf(d)));
+  };
+  add(SEED[k], SEED_DATE);
+  add(SEED_20[k], SEED_DATE_2);
+  (SEED_HIST[k] || []).forEach(s => add(s, s.d));
+  const map = {};
+  out.filter(Boolean).forEach(w => { map[w.d] = w; });
+  return Object.values(map).sort((a, b) => (a.d < b.d ? -1 : 1));
+};
+
+const thirdFriday = (y, m) => {
+  const first = new Date(Date.UTC(y, m, 1)).getUTCDay();
+  const offset = (5 - first + 7) % 7;
+  return Date.UTC(y, m, 1 + offset + 14);
+};
+
+// Quarterly-cycle markets (equity index, FX): both contract months are open around expiry
+const inRollWindow = (cycle, dstr) => {
+  if (cycle !== 'q') return false;
+  const t = Date.parse(`${dstr}T00:00:00Z`);
+  if (isNaN(t)) return false;
+  const y = new Date(t).getUTCFullYear();
+  return [2, 5, 8, 11].some(m => {
+    const f = thirdFriday(y, m);
+    return t >= f - 15 * 86400000 && t <= f + 7 * 86400000;
+  });
+};
+
+// Most recent report date that should already be published (released Fridays 3:30 PM ET for the prior Tuesday)
+const expectedReportDate = () => {
+  const p = {};
+  new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .formatToParts(new Date()).forEach(x => { p[x.type] = x.value; });
+  const y = parseInt(p.year, 10);
+  const mo = parseInt(p.month, 10) - 1;
+  const d = parseInt(p.day, 10);
+  const wall = Date.UTC(y, mo, d, parseInt(p.hour, 10) % 24, parseInt(p.minute, 10));
+  const dayStart = Date.UTC(y, mo, d);
+  const dow = new Date(wall).getUTCDay();
+  let back = (dow - 5 + 7) % 7;
+  if (back === 0 && wall < dayStart + 15.5 * 3600000) back = 7;
+  return new Date(dayStart - back * 86400000 - 3 * 86400000).toISOString().slice(0, 10);
+};
+
+const SRC_LABEL = { api: 'CFTC API (live download)', paste: 'Pasted CFTC data', seed: 'Preloaded snapshot (offline fallback)' };
+const tipStyle = { backgroundColor: '#1e293b', border: '1px solid #334155', borderRadius: '8px' };
+
+function COTDashboard() {
+  const [group, setGroup] = useState('financial');
+  const [sel, setSel] = useState('NQ');
+  const [series, setSeries] = useState({});
+  const [loadedAt, setLoadedAt] = useState(null);
+  const [ready, setReady] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [directOk, setDirectOk] = useState(null);
+  const [msg, setMsg] = useState('');
+  const [paste, setPaste] = useState('');
+  const [range, setRange] = useState(26);
+  const [idxWin, setIdxWin] = useState(26);
+  const [hidden, setHidden] = useState({});
+  const [autoCheck, setAutoCheck] = useState(true);
+
+  // Load saved history, then merge in the offline snapshot (it never overwrites downloaded or pasted weeks)
+  useEffect(() => {
+    const v = store.get('cot-series') || {};
+    const saved = v.series || {};
+    if (v.at) setLoadedAt(v.at);
+    if (typeof v.autoCheck === 'boolean') setAutoCheck(v.autoCheck);
+    MARKETS.forEach(m => {
+      const extra = seedWeeks(m.k);
+      if (!extra.length) return;
+      const base = (saved[m.k] && saved[m.k].weeks) || [];
+      const have = {};
+      base.forEach(w => { have[w.d] = w; });
+      const add = extra.filter(w => !have[w.d] || have[w.d].src === 'seed');
+      saved[m.k] = { weeks: mergeWeeks(base.filter(w => !add.some(e => e.d === w.d)), add) };
+    });
+    setSeries(saved);
+    setReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    store.set('cot-series', { series, at: loadedAt, autoCheck });
+  }, [series, loadedAt, autoCheck, ready]);
+
+  const ingest = (rows, src) => {
+    if (!Array.isArray(rows)) throw new Error('unexpected data format');
+    const built = buildSeries(rows, src);
+    const found = Object.keys(built);
+    if (found.length === 0) {
+      const names = Array.from(new Set(rows.map(r => str(r && r.market_and_exchange_names)))).filter(Boolean).slice(0, 3).join(' | ');
+      throw new Error(`${rows.length} rows read, but none matched the markets on this page. Names seen: ${names || 'none'}`);
+    }
+    setSeries(p => {
+      const o = { ...p };
+      found.forEach(k => { o[k] = { weeks: mergeWeeks((p[k] && p[k].weeks) || [], built[k].weeks) }; });
+      return o;
+    });
+    setLoadedAt(new Date().toISOString());
+    return { found, built };
+  };
+
+  // Live download straight from the CFTC API
+  const directLoad = async quiet => {
+    setLoading(true);
+    const errors = [];
+    let rows = [];
+    for (const type of ['fin', 'com']) {
+      try {
+        const res = await fetch(buildUrl(type));
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        rows = rows.concat(await res.json());
+      } catch (e) {
+        errors.push(`${type === 'fin' ? 'financial' : 'commodity'}: ${str(e.message)}`);
+      }
+    }
+    let found = [];
+    let latestDate = '';
+    if (rows.length) {
+      try {
+        const r = ingest(rows, 'api');
+        found = r.found;
+        found.forEach(k => {
+          const w = r.built[k].weeks;
+          const d = w[w.length - 1].d;
+          if (d > latestDate) latestDate = d;
+        });
+      } catch (e) { errors.push(str(e.message)); }
+    }
+    setDirectOk(found.length > 0);
+    if (found.length) {
+      const missing = MARKETS.filter(m => !found.includes(m.k)).map(m => m.name);
+      if (!quiet || missing.length || errors.length) {
+        setMsg(`Live data loaded from the CFTC API: ${found.length} of ${MARKETS.length} markets, latest report ${latestDate}.${missing.length ? ` Not found: ${missing.join(', ')}.` : ''}${errors.length ? ` Problems: ${errors.join('; ')}.` : ''}`);
+      }
+    } else {
+      setMsg(`Could not reach the CFTC API (${errors.join('; ') || 'no rows'}). Showing saved or preloaded data. Use "Paste CFTC data" below as a fallback, or try again later.`);
+    }
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    if (ready) directLoad(false);
+  }, [ready]);
+
+  // While the page stays open, look for a newly released report every 30 minutes
+  useEffect(() => {
+    if (!ready || !autoCheck) return;
+    const id = setInterval(() => {
+      const exp = expectedReportDate();
+      const newest = Object.values(series).reduce((a, s) => {
+        const w = s && s.weeks && s.weeks.length ? s.weeks[s.weeks.length - 1].d : '';
+        return w > a ? w : a;
+      }, '');
+      if (newest < exp && !loading) directLoad(true);
+    }, AUTO_CHECK_MIN * 60000);
+    return () => clearInterval(id);
+  }, [ready, autoCheck, series, loading]);
+
+  const parsePaste = () => {
+    try {
+      const rows = rowsFromText(paste);
+      const { found } = ingest(rows, 'paste');
+      const names = found.map(k => MARKETS.find(m => m.k === k).name);
+      setMsg(`Imported ${names.join(', ')} from the pasted CFTC data (exact figures). Paste the other dataset too if you have not.`);
+      setPaste('');
+    } catch (e) {
+      setMsg(`Could not read the pasted data: ${str(e.message)}`);
+    }
+  };
+
+  const mk = MARKETS.find(m => m.k === sel) || MARKETS[0];
+  const cats = mk.type === 'fin' ? CATS_FIN : CATS_COM;
+  const weeks = series[mk.k] ? series[mk.k].weeks : [];
+  const latest = weeks.length ? weeks[weeks.length - 1] : null;
+  const prev = weeks.length > 1 ? weeks[weeks.length - 2] : null;
+  const onlySeed = latest ? weeks.every(w => w.src === 'seed') : false;
+
+  const exportCsv = () => {
+    if (!weeks.length) return;
+    const head = ['report_date', 'open_interest'].concat(cats.flatMap(c => [`${c.n} long`, `${c.n} short`, `${c.n} net`]));
+    const lines = [head.map(h => `"${h}"`).join(',')].concat(
+      weeks.map(w => [w.d, w.oi].concat(cats.flatMap(c => [w.c[c.n].l, w.c[c.n].s, w.c[c.n].l - w.c[c.n].s])).join(','))
+    );
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `cot_${mk.k}_${latest ? latest.d : 'data'}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+
+  const net = (w, name) => (w ? w.c[name].l - w.c[name].s : null);
+
+  let oiChg = null;
+  let oiPct = null;
+  let rollFlag = false;
+  let bigMove = false;
+  if (latest && prev) {
+    oiChg = latest.oi - prev.oi;
+    oiPct = prev.oi ? (oiChg / prev.oi) * 100 : null;
+    rollFlag = inRollWindow(mk.cycle, latest.d);
+    bigMove = oiPct !== null && Math.abs(oiPct) >= LARGE_OI_MOVE;
+  }
+
+  const specNet = net(latest, mk.spec);
+  const specPrev = net(prev, mk.spec);
+  const specChg = specNet !== null && specPrev !== null ? specNet - specPrev : null;
+
+  // COT index: where the speculator net sits in its own recent range (needs 12+ weeks)
+  let cotIdx = null;
+  const win = weeks.slice(-idxWin);
+  if (win.length >= 12) {
+    const vals = win.map(w => net(w, mk.spec));
+    const lo = Math.min(...vals);
+    const hi = Math.max(...vals);
+    if (hi > lo) cotIdx = ((specNet - lo) / (hi - lo)) * 100;
+  }
+  let idxLabel = 'n/a';
+  let idxCls = 'text-slate-300';
+  if (cotIdx !== null) {
+    if (cotIdx >= 80) { idxLabel = 'Near extreme long'; idxCls = 'text-green-400'; }
+    else if (cotIdx <= 20) { idxLabel = 'Near extreme short'; idxCls = 'text-red-400'; }
+    else { idxLabel = 'Mid-range'; idxCls = 'text-yellow-400'; }
+  }
+
+  const expected = expectedReportDate();
+  const isCurrent = latest ? latest.d >= expected : false;
+
+  const netData = latest ? cats.map((c, i) => ({ category: c.n, net: (latest.c[c.n].l - latest.c[c.n].s) / 1000, long: latest.c[c.n].l / 1000, short: latest.c[c.n].s / 1000, color: CAT_COLORS[i] })) : [];
+
+  // Composition: share of total long and total short across the five categories (spreading excluded), each side sums to 100%
+  const comp = [];
+  if (latest) {
+    const totL = cats.reduce((a, c) => a + latest.c[c.n].l, 0);
+    const totS = cats.reduce((a, c) => a + latest.c[c.n].s, 0);
+    const rowL = { side: 'Long side' };
+    const rowS = { side: 'Short side' };
+    cats.forEach(c => {
+      rowL[c.n] = totL ? (latest.c[c.n].l / totL) * 100 : 0;
+      rowS[c.n] = totS ? (latest.c[c.n].s / totS) * 100 : 0;
+    });
+    comp.push(rowL, rowS);
+  }
+
+  const shown = weeks.slice(-range);
+  const trendData = shown.map(w => {
+    const o = { date: w.d };
+    cats.forEach(c => { o[c.n] = (w.c[c.n].l - w.c[c.n].s) / 1000; });
+    return o;
+  });
+  const oiData = shown.map(w => ({ date: w.d, oi: w.oi / 1000 }));
+  const rollDates = shown.filter(w => inRollWindow(mk.cycle, w.d)).map(w => w.d);
+
+  const groupMarkets = MARKETS.filter(m => m.group === group);
+
+  return (
+    <div className="w-full min-h-screen bg-gradient-to-br from-slate-900 to-slate-800 p-6 overflow-auto">
+      <div className="max-w-7xl mx-auto">
+
+        {/* Header */}
+        <div className="mb-6 flex justify-between items-start flex-wrap gap-4">
+          <div>
+            <h1 className="text-3xl font-bold text-white mb-2">CFTC COT Dashboard</h1>
+            <p className="text-slate-300">Weekly institutional positioning from the CFTC reports. Positions are as of Tuesday and released the following Friday at 3:30 PM ET.</p>
+          </div>
+          <div className="text-right">
+            <button
+              onClick={() => directLoad(false)}
+              disabled={loading}
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-all disabled:opacity-50 ml-auto mb-2"
+            >
+              {loading ? '↻ Loading...' : '↻ Update now'}
+            </button>
+            <label className="flex items-center gap-2 justify-end text-xs text-slate-300 mb-1 cursor-pointer">
+              <input type="checkbox" checked={autoCheck} onChange={e => setAutoCheck(e.target.checked)} />
+              Check for new reports every {AUTO_CHECK_MIN} min while open
+            </label>
+            <p className="text-slate-400 text-sm">
+              ⓘ {loadedAt ? `Last data import: ${new Date(loadedAt).toLocaleString()}` : 'Preloaded snapshot only'}
+            </p>
+          </div>
+        </div>
+
+        {msg && <div className="mb-4 p-3 rounded-lg bg-slate-800 border border-slate-700 text-sm text-slate-200" role="status">{msg}</div>}
+
+        {/* Paste fallback */}
+        <details open={directOk === false} className="mb-6 bg-slate-800 border border-slate-700 rounded-lg p-4">
+          <summary className="text-sm text-blue-300 cursor-pointer">Paste CFTC data (fallback if the live download fails)</summary>
+          <div className="mt-3 space-y-3 text-xs text-slate-300">
+            <ol className="list-decimal list-inside space-y-1">
+              <li>Click a link below. The CFTC data opens as text in a new tab.</li>
+              <li>Press Ctrl+A, then Ctrl+C (Cmd on Mac) to copy all of it.</li>
+              <li>Paste it into the box and press "Load pasted data". Repeat for the other link.</li>
+            </ol>
+            <div className="flex flex-wrap gap-2">
+              <a href={buildUrl('fin')} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-xs text-white">Financial data: Euro, S&amp;P, Nasdaq, Dow, Bitcoin ↗</a>
+              <a href={buildUrl('com')} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-xs text-white">Commodity data: gold, silver, crude, gas, corn ↗</a>
+            </div>
+            <textarea value={paste} onChange={e => setPaste(e.target.value)} rows={3} aria-label="Pasted CFTC data" placeholder="Paste the copied CFTC data here" className="w-full bg-slate-900 border border-slate-600 rounded px-2 py-1.5 text-xs font-mono text-slate-100" />
+            <button onClick={parsePaste} className="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-700 text-xs text-white">Load pasted data</button>
+          </div>
+        </details>
+
+        {/* Category tabs */}
+        <div className="flex gap-3 mb-4 flex-wrap">
+          <button
+            onClick={() => { setGroup('financial'); setSel('NQ'); }}
+            className={`px-6 py-3 rounded-lg font-semibold transition-all ${group === 'financial' ? 'bg-blue-600 text-white shadow-lg' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'}`}
+          >
+            Financial Futures
+          </button>
+          <button
+            onClick={() => { setGroup('commodities'); setSel('GC'); }}
+            className={`px-6 py-3 rounded-lg font-semibold transition-all ${group === 'commodities' ? 'bg-orange-600 text-white shadow-lg' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'}`}
+          >
+            Commodity Futures
+          </button>
+        </div>
+
+        {/* Market selector */}
+        <div className="flex gap-3 mb-6 flex-wrap">
+          {groupMarkets.map(m => (
+            <button
+              key={m.k}
+              onClick={() => setSel(m.k)}
+              className={`px-4 py-3 rounded-lg font-semibold transition-all text-left ${sel === m.k ? 'bg-gradient-to-r from-blue-600 to-blue-500 text-white shadow-lg' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'}`}
+            >
+              <div className="text-sm">{m.name}</div>
+              <div className="text-xs opacity-75">{series[m.k] ? m.cat : `${m.cat} (no data)`}</div>
+            </button>
+          ))}
+        </div>
+
+        {!latest && (
+          <div className="bg-slate-800 border border-slate-700 rounded-lg p-8 text-center text-slate-300">
+            {loading ? `Loading ${mk.name} from the CFTC...` : `No data for ${mk.name} yet. Press "Update now", or use "Paste CFTC data" above.`}
+          </div>
+        )}
+
+        {latest && (
+          <>
+            {/* Data status */}
+            <div className="mb-4 flex flex-wrap items-center gap-3 text-sm">
+              <span className="text-slate-300">Report date: <span className="font-semibold text-white">{latest.d}</span> ({mk.exch}, {mk.type === 'fin' ? 'Traders in Financial Futures' : 'Disaggregated'}, futures only)</span>
+              <span className={isCurrent ? 'px-2 py-0.5 rounded-full bg-green-900 text-green-300 text-xs' : 'px-2 py-0.5 rounded-full bg-amber-900 text-amber-300 text-xs'}>
+                {isCurrent ? 'Latest published report' : `By the usual schedule a report dated ${expected} is due. If the CFTC still shows ${latest.d}, the release is delayed.`}
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-slate-700 text-slate-200 text-xs">Source: {SRC_LABEL[latest.src] || 'CFTC'} · {weeks.length} weeks</span>
+              <button onClick={exportCsv} className="px-2 py-0.5 rounded-full bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs">Export CSV</button>
+            </div>
+
+            {/* Key Metrics */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+              <div className="bg-slate-800 p-4 rounded-lg border border-slate-700">
+                <div className="text-slate-400 text-sm mb-1">Open Interest (contracts)</div>
+                <div className="text-2xl font-bold text-white">{fmt(latest.oi)}</div>
+                <div className="text-xs text-slate-500 mt-1">{mk.exch}, all months combined</div>
+              </div>
+              <div className="bg-slate-800 p-4 rounded-lg border border-slate-700">
+                <div className="text-slate-400 text-sm mb-1">Weekly OI change</div>
+                <div className={`text-2xl font-bold ${oiChg === null ? 'text-slate-300' : oiChg >= 0 ? 'text-green-400' : 'text-red-400'}`}>{fmtSigned(oiChg)}</div>
+                <div className="text-xs text-slate-500 mt-1">{oiPct === null ? 'n/a' : `${oiPct >= 0 ? '+' : ''}${oiPct.toFixed(2)}% vs ${prev ? prev.d : ''}`}</div>
+                {(rollFlag || bigMove) && (
+                  <div className="mt-2 text-xs text-amber-300">
+                    {rollFlag ? 'Quarterly roll window: two contract months overlap, so this change is not new money. ' : ''}
+                    {bigMove ? `Move of ${LARGE_OI_MOVE}% or more is unusual: possible roll or expiry effect.` : ''}
+                  </div>
+                )}
+              </div>
+              <div className="bg-slate-800 p-4 rounded-lg border border-slate-700">
+                <div className="text-slate-400 text-sm mb-1">{mk.spec} net</div>
+                <div className={`text-2xl font-bold ${specNet >= 0 ? 'text-green-400' : 'text-red-400'}`}>{fmtSigned(specNet)}</div>
+                <div className="text-xs text-slate-500 mt-1">1-week change {fmtSigned(specChg)}</div>
+              </div>
+              <div className="bg-slate-800 p-4 rounded-lg border border-slate-700">
+                <div className="flex justify-between items-center mb-1">
+                  <div className="text-slate-400 text-sm">COT index ({mk.spec})</div>
+                  <select value={idxWin} onChange={e => setIdxWin(parseInt(e.target.value, 10))} aria-label="COT index window" className="bg-slate-900 border border-slate-600 rounded text-xs text-slate-200 px-1 py-0.5">
+                    <option value={26}>26w</option>
+                    <option value={52}>52w</option>
+                  </select>
+                </div>
+                <div className="flex items-center gap-2">
+                  {cotIdx !== null && <span className={idxCls}>{cotIdx >= 80 ? '▲' : cotIdx <= 20 ? '▼' : '●'}</span>}
+                  <span className={`text-2xl font-bold ${idxCls}`}>{cotIdx === null ? 'n/a' : cotIdx.toFixed(0)}</span>
+                </div>
+                <div className="text-xs text-slate-500 mt-1">{cotIdx === null ? `Needs 12+ weeks of data (${weeks.length} loaded).` : `${idxLabel}, 0 to 100 over the last ${win.length} weeks`}</div>
+              </div>
+            </div>
+
+            {/* Latest-week charts */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+              <div className="bg-slate-800 p-6 rounded-lg border border-slate-700">
+                <h3 className="text-xl font-bold text-white mb-1">Net positioning by trader group</h3>
+                <p className="text-xs text-slate-400 mb-3">Long minus short, thousands of contracts, report of {latest.d}.</p>
+                <ResponsiveContainer width="100%" height={300}>
+                  <BarChart data={netData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
+                    <XAxis dataKey="category" stroke="#94a3b8" tick={{ fill: '#94a3b8', fontSize: 11 }} />
+                    <YAxis stroke="#94a3b8" tick={{ fill: '#94a3b8' }} label={{ value: 'Net contracts (000s)', angle: -90, position: 'insideLeft', fill: '#94a3b8', fontSize: 11 }} />
+                    <Tooltip contentStyle={tipStyle} labelStyle={{ color: '#fff' }} formatter={v => [`${Number(v).toFixed(1)}K`, 'Net']} />
+                    <ReferenceLine y={0} stroke="#64748b" />
+                    <Bar dataKey="net" name="Net position">
+                      {netData.map((d, i) => <Cell key={i} fill={d.net >= 0 ? '#22c55e' : '#ef4444'} />)}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+
+              <div className="bg-slate-800 p-6 rounded-lg border border-slate-700">
+                <h3 className="text-xl font-bold text-white mb-1">Long vs short by trader group</h3>
+                <p className="text-xs text-slate-400 mb-3">Thousands of contracts, report of {latest.d}.</p>
+                <ResponsiveContainer width="100%" height={300}>
+                  <BarChart data={netData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
+                    <XAxis dataKey="category" stroke="#94a3b8" tick={{ fill: '#94a3b8', fontSize: 11 }} />
+                    <YAxis stroke="#94a3b8" tick={{ fill: '#94a3b8' }} label={{ value: 'Contracts (000s)', angle: -90, position: 'insideLeft', fill: '#94a3b8', fontSize: 11 }} />
+                    <Tooltip contentStyle={tipStyle} labelStyle={{ color: '#fff' }} formatter={v => `${Number(v).toFixed(1)}K`} />
+                    <Legend wrapperStyle={{ color: '#94a3b8' }} />
+                    <Bar dataKey="long" fill="#22c55e" name="Long" />
+                    <Bar dataKey="short" fill="#ef4444" name="Short" />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+
+              <div className="bg-slate-800 p-6 rounded-lg border border-slate-700">
+                <h3 className="text-xl font-bold text-white mb-1">Who holds each side</h3>
+                <p className="text-xs text-slate-400 mb-3">Share of all long positions and of all short positions held by each group. Each bar sums to 100%. Spreading positions are excluded.</p>
+                <ResponsiveContainer width="100%" height={240}>
+                  <BarChart data={comp} layout="vertical" margin={{ left: 10 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
+                    <XAxis type="number" domain={[0, 100]} tickFormatter={v => `${v}%`} stroke="#94a3b8" tick={{ fill: '#94a3b8' }} />
+                    <YAxis type="category" dataKey="side" width={80} stroke="#94a3b8" tick={{ fill: '#94a3b8', fontSize: 12 }} />
+                    <Tooltip contentStyle={tipStyle} labelStyle={{ color: '#fff' }} formatter={v => `${Number(v).toFixed(1)}%`} />
+                    <Legend wrapperStyle={{ color: '#94a3b8', fontSize: 11 }} />
+                    {cats.map((c, i) => <Bar key={c.n} dataKey={c.n} stackId="share" fill={CAT_COLORS[i]} />)}
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+
+              <div className="bg-slate-800 p-6 rounded-lg border border-slate-700">
+                <h3 className="text-xl font-bold text-white mb-1">Open interest trend</h3>
+                <p className="text-xs text-slate-400 mb-3">Thousands of contracts. {mk.cycle === 'q' ? 'Dashed lines mark quarterly roll windows, where OI is inflated by overlapping contract months.' : 'Large one-week jumps can come from contract rolls or expiries.'}</p>
+                <ResponsiveContainer width="100%" height={240}>
+                  <LineChart data={oiData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
+                    <XAxis dataKey="date" tickFormatter={d => d.slice(5)} stroke="#94a3b8" tick={{ fill: '#94a3b8', fontSize: 11 }} />
+                    <YAxis stroke="#94a3b8" tick={{ fill: '#94a3b8' }} domain={['auto', 'auto']} label={{ value: 'Open interest (000s)', angle: -90, position: 'insideLeft', fill: '#94a3b8', fontSize: 11 }} />
+                    <Tooltip contentStyle={tipStyle} labelStyle={{ color: '#fff' }} formatter={v => [`${Number(v).toFixed(1)}K`, 'Open interest']} />
+                    {rollDates.map(d => <ReferenceLine key={d} x={d} stroke="#f59e0b" strokeDasharray="4 3" />)}
+                    <Line type="monotone" dataKey="oi" stroke="#3b82f6" strokeWidth={2} dot={false} name="Open interest" />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            {/* Net positioning trend */}
+            <div className="bg-slate-800 p-6 rounded-lg border border-slate-700 mb-6">
+              <div className="flex flex-wrap justify-between items-start gap-3 mb-3">
+                <div>
+                  <h3 className="text-xl font-bold text-white mb-1">Net positioning trend</h3>
+                  <p className="text-xs text-slate-400">Long minus short by trader group, thousands of contracts, weekly. Click a group to hide or show it.</p>
+                </div>
+                <div className="flex gap-2">
+                  {[12, 26, 52].map(r => (
+                    <button key={r} onClick={() => setRange(r)} className={`px-3 py-1.5 rounded text-sm ${range === r ? 'bg-blue-600 text-white' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'}`}>{r}w</button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2 mb-3">
+                {cats.map((c, i) => (
+                  <button key={c.n} onClick={() => setHidden(h => ({ ...h, [c.n]: !h[c.n] }))} className={`px-2 py-1 rounded text-xs border ${hidden[c.n] ? 'border-slate-600 text-slate-500' : 'text-white'}`} style={hidden[c.n] ? {} : { borderColor: CAT_COLORS[i] }}>{c.n}</button>
+                ))}
+              </div>
+              <ResponsiveContainer width="100%" height={320}>
+                <LineChart data={trendData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
+                  <XAxis dataKey="date" tickFormatter={d => d.slice(5)} stroke="#94a3b8" tick={{ fill: '#94a3b8', fontSize: 11 }} />
+                  <YAxis stroke="#94a3b8" tick={{ fill: '#94a3b8' }} label={{ value: 'Net contracts (000s)', angle: -90, position: 'insideLeft', fill: '#94a3b8', fontSize: 11 }} />
+                  <Tooltip contentStyle={tipStyle} labelStyle={{ color: '#fff' }} formatter={v => `${Number(v).toFixed(1)}K`} />
+                  <Legend wrapperStyle={{ color: '#94a3b8' }} />
+                  <ReferenceLine y={0} stroke="#64748b" />
+                  {cats.map((c, i) => !hidden[c.n] && <Line key={c.n} type="monotone" dataKey={c.n} stroke={CAT_COLORS[i]} strokeWidth={2} dot={shown.length <= 26} />)}
+                </LineChart>
+              </ResponsiveContainer>
+              {weeks.length < range && <p className="text-xs text-slate-400 mt-2">Only {weeks.length} weeks are loaded for this market.</p>}
+            </div>
+          </>
+        )}
+
+        {/* Notes and sources */}
+        <div className="bg-slate-800 p-6 rounded-lg border border-slate-700">
+          <h3 className="text-xl font-bold text-white mb-3">How to read this</h3>
+          <div className="text-sm text-slate-300 space-y-2">
+            <p>All figures come from the CFTC futures-only reports (Traders in Financial Futures for the financial markets; Disaggregated for the commodities). Nothing on this page is placeholder data: if a market shows no data, it has not been loaded.</p>
+            <p>On open, the page downloads the latest weeks straight from the CFTC's public data API and saves them in this browser. If the download fails, it falls back to your saved history and to a preloaded snapshot copied from the official CFTC pages (Euro FX, S&amp;P 500, Nasdaq-100 and Dow from July 28 to October 20, 2026; gold, silver, crude and corn for October 13 and 20). Every preloaded week passes a check that total long and total short positions add up to open interest.</p>
+            <p>Open interest is shown for all contract months combined. Around a quarterly expiry, both the expiring and the next contract are open, so OI jumps and then falls without any new money arriving. The roll flag is a calendar rule for quarterly markets, and the 8% flag is a general warning, so treat both as prompts to look closer.</p>
+            <p>The COT index places the current speculator net position within its own range over the chosen window (0 is the weakest reading, 100 the strongest). It describes positioning, not a forecast. The report lags: positions are as of Tuesday.</p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
+            <a href="https://publicreporting.cftc.gov/" target="_blank" rel="noopener noreferrer" className="bg-blue-900 hover:bg-blue-800 p-3 rounded-lg transition-all text-center text-blue-200 font-semibold text-sm">CFTC Public Reporting Portal</a>
+            <a href="https://www.cftc.gov/dea/futures/financial_lf.htm" target="_blank" rel="noopener noreferrer" className="bg-green-900 hover:bg-green-800 p-3 rounded-lg transition-all text-center text-green-200 font-semibold text-sm">Latest Financial Futures report</a>
+            <a href="https://www.cftc.gov/MarketReports/CommitmentsofTraders/index.htm" target="_blank" rel="noopener noreferrer" className="bg-orange-900 hover:bg-orange-800 p-3 rounded-lg transition-all text-center text-orange-200 font-semibold text-sm">All COT reports</a>
+            <a href="https://www.cftc.gov/MarketReports/CommitmentsofTraders/HistoricalCompressed/index.htm" target="_blank" rel="noopener noreferrer" className="bg-purple-900 hover:bg-purple-800 p-3 rounded-lg transition-all text-center text-purple-200 font-semibold text-sm">Historical data files</a>
+          </div>
+          <p className="text-xs text-slate-500 mt-4">Data saved in this browser only. Informational only, not financial advice.</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<COTDashboard />);
+</script>
+</body>
+</html>
