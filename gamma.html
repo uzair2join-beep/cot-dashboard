@@ -1,0 +1,1008 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NDX / NQ Gamma Map</title>
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--panel2:#1c2330;--line:#2a3240;--text:#e6edf3;--muted:#8b949e;--green:#3fb950;--red:#f85149;--amber:#d29922;--blue:#58a6ff;--purple:#a371f7;--teal:#39c5cf}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:24px;margin:0 0 4px}
+h2{font-size:18px;margin:0 0 10px}
+h3{font-size:15px;margin:14px 0 6px}
+p{margin:6px 0}
+a{color:var(--blue)}
+.sub{color:var(--muted);margin-bottom:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;margin:14px 0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px}
+.stat .k{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+.stat .v{font-size:20px;font-weight:600;margin-top:2px}
+.stat .s{color:var(--muted);font-size:12px}
+.pos{color:var(--green)}.neg{color:var(--red)}.amb{color:var(--amber)}.blu{color:var(--blue)}.mut{color:var(--muted)}
+.badge{display:inline-block;padding:3px 10px;border-radius:999px;font-weight:600;font-size:13px}
+.b-neg{background:#3d1416;color:#ff7b72;border:1px solid #6e2125}
+.b-pos{background:#12301b;color:#56d364;border:1px solid #1f5c2e}
+.b-tr{background:#3a2c0b;color:#e3b341;border:1px solid #6b5212}
+label{display:block;color:var(--muted);font-size:12px;margin-bottom:3px}
+input,select,textarea{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px 8px;font:inherit}
+textarea{min-height:70px;resize:vertical}
+.row{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+button{background:#238636;color:#fff;border:0;border-radius:6px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer}
+button.sec{background:var(--panel2);border:1px solid var(--line);color:var(--text)}
+#drop{border:2px dashed var(--line);border-radius:10px;padding:22px;text-align:center;cursor:pointer}
+#drop.over{border-color:var(--blue);background:#0f1b2b}
+.msg{margin-top:8px}
+.err{color:var(--red)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+svg.chart{width:100%;height:auto;display:block;background:var(--panel2);border-radius:8px}
+svg text{fill:var(--muted);font-size:11px;font-family:inherit}
+svg .grid{stroke:#263042;stroke-width:1}
+svg .zero{stroke:#56606e;stroke-width:1}
+svg .ttl{fill:var(--text);font-size:13px;font-weight:600}
+.path{background:var(--panel2);border:1px solid var(--line);border-left:4px solid var(--muted);border-radius:8px;padding:12px;margin:10px 0}
+.path.bear{border-left-color:var(--red)}.path.bull{border-left-color:var(--green)}.path.wait{border-left-color:var(--amber)}
+.path h4{margin:0 0 6px;font-size:15px}
+.path dl{display:grid;grid-template-columns:110px 1fr;gap:3px 10px;margin:0}
+.path dt{color:var(--muted)}.path dd{margin:0}
+.tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:#21262d;color:var(--muted);margin-left:6px;vertical-align:middle}
+details{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0}
+details summary{cursor:pointer;font-weight:600}
+.model dl{display:grid;grid-template-columns:90px 1fr;gap:3px 10px;margin:8px 0 0}
+.model dt{color:var(--muted)}.model dd{margin:0}
+.today{color:var(--teal)}
+ol,ul{margin:6px 0;padding-left:22px}
+li{margin:3px 0}
+.hl{outline:2px solid var(--amber);outline-offset:-2px}
+.note{color:var(--muted);font-size:12px}
+.flex{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.hidden{display:none}
+@media (max-width:800px){.grid2,.grid3{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<h1>NDX / NQ Gamma Map</h1>
+<div class="sub">Upload the Cboe NDX options file each morning. The page works out gamma regime, walls, flip, open interest and a trade plan in your chart's prices. Everything is computed in this browser; nothing is sent anywhere.</div>
+
+<section class="card">
+  <h2>1. Upload the Cboe file</h2>
+  <div id="drop">Drop the Cboe CSV here, or click to choose it<br><span class="note">From cboe.com, NDX options, all expirations (see "How to get the file" at the bottom)</span></div>
+  <input type="file" id="file" accept=".csv,text/csv" class="hidden">
+  <div id="msg" class="msg note"></div>
+</section>
+
+<section class="card">
+  <h2>2. Your inputs</h2>
+  <div class="row">
+    <div><label>Your chart</label><select id="chartName"><option>NQ</option><option>MNQ</option><option>USTEC</option><option>Other</option></select></div>
+    <div><label>Offset: chart price minus NDX (points)</label><input id="basis" type="number" step="0.25" placeholder="e.g. 75"></div>
+    <div><label>Chart price now (optional)</label><input id="priceNow" type="number" step="0.25" placeholder="leave empty to use file spot"></div>
+    <div><label>Measure gamma at</label><select id="refMode"><option value="auto">Next NY open (auto)</option><option value="file">File time</option></select></div>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <div><label>Helper: chart price at time T</label><input id="hChart" type="number" step="0.25"></div>
+    <div><label>Helper: NDX at the same time T</label><input id="hNdx" type="number" step="0.01"></div>
+    <div style="display:flex;align-items:flex-end"><button class="sec" id="setBasis" type="button">Set offset from these</button></div>
+  </div>
+  <h3>From the COT page (weekend)</h3>
+  <div class="row">
+    <div><label>Leveraged Funds COT index (0 to 100)</label><input id="cotIdx" type="number" min="0" max="100" placeholder="e.g. 40"></div>
+    <div><label>Leveraged Funds net, last week</label><select id="cotChg"><option value="flat">No real change</option><option value="up">Rose (funds buying)</option><option value="down">Fell (funds selling / shorting)</option></select></div>
+    <div><label>Asset Managers net trend</label><select id="amTrend"><option value="flat">Flat</option><option value="up">Rising</option><option value="down">Falling</option></select></div>
+  </div>
+  <h3>From the Pre-Market dashboard (before the open)</h3>
+  <div class="row">
+    <div><label>NASDAQ confluence label</label><select id="pmLabel"><option value="none">No clear confluence</option><option value="bull">Buy-side confluence</option><option value="bear">Sell-side confluence</option></select></div>
+    <div><label>Red-folder USD event today</label><select id="red"><option value="no">No</option><option value="yes">Yes</option></select></div>
+    <div><label>Event time (NY)</label><input id="redTime" placeholder="e.g. 8:30"></div>
+  </div>
+  <h3>Risk</h3>
+  <div class="row">
+    <div><label>Contract</label><select id="contract"><option value="2">MNQ ($2 per point)</option><option value="20">NQ ($20 per point)</option></select></div>
+    <div><label>Max loss per trade ($)</label><input id="maxRisk" type="number" placeholder="e.g. 300"></div>
+  </div>
+</section>
+
+<div id="out"></div>
+
+<section class="card" id="help">
+  <h2>How to get the file and use this page</h2>
+  <details open><summary>Download the file from Cboe (about 1 minute)</summary>
+    <ol>
+      <li>Open <a href="https://www.cboe.com/data/quotes/ndx/options" target="_blank" rel="noopener">cboe.com/data/quotes/ndx/options</a> (Cboe may redirect you to its "Delayed Quotes, NDX, Options" page: that is the right one).</li>
+      <li>Set the filters above the table to show everything: <b>Options range: All</b>, <b>Expiration: All</b>, type <b>All</b> (calls and puts). Leave any volume or "in the money" filters off. Labels can differ slightly as Cboe updates the page.</li>
+      <li>Wait until the table has loaded, scroll to the bottom and click <b>Download CSV</b>. The file starts with lines like <code>"NASDAQ 100 (^NDX)","Last: ..."</code> and <code>"Date: ..."</code>; the page needs both.</li>
+      <li>Drop the file on step 1 above.</li>
+    </ol>
+    <p class="note">Cboe's free data is delayed about 15 minutes. Open interest is updated once a day before the open, so the morning file is the one that matters; a second download later in the session refreshes prices and implied volatility but not open interest.</p>
+  </details>
+  <details><summary>Daily routine (Karachi time, winter: New York + 10 hours)</summary>
+    <ol>
+      <li><b>Weekend:</b> read the COT page, enter the Leveraged Funds COT index, last week's change and the Asset Managers trend in step 2.</li>
+      <li><b>6:30 to 7:20 PM PKT (8:30 to 9:20 AM NY):</b> download the Cboe file and upload it. Run the Pre-Market dashboard and enter its NASDAQ label and any red-folder event.</li>
+      <li><b>Measure the offset:</b> at one moment, note your chart price (NQ, MNQ or USTEC) and the NDX index price, type both into the helper boxes and press "Set offset". Futures trade above NDX by their carry; it changes slowly day by day and jumps when NQ rolls to the next quarter (around Dec 10 to 11).</li>
+      <li><b>Mark the level map</b> on your chart, read the trade plan and pick at most two models from the shortlist.</li>
+      <li><b>7:30 PM PKT open:</b> follow the plan's triggers only. Re-upload a new file if price crosses the flip; the regime may have changed.</li>
+    </ol>
+  </details>
+  <details><summary>Put this page on GitHub Pages</summary>
+    <ol>
+      <li>Open your <b>cot-dashboard</b> repository on GitHub.</li>
+      <li>Click <b>Add file → Upload files</b>, drop <code>gamma.html</code>, then <b>Commit changes</b>.</li>
+      <li>After about a minute it is live at <a href="https://uzair2join-beep.github.io/cot-dashboard/gamma.html" target="_blank" rel="noopener">uzair2join-beep.github.io/cot-dashboard/gamma.html</a>. The COT page stays where it is.</li>
+      <li>To update the page later, upload the new <code>gamma.html</code> the same way; your saved scans and notes stay in this browser.</li>
+    </ol>
+  </details>
+  <details><summary>Method and limits</summary>
+    <p>Gamma for each option is recalculated with Black-Scholes from its own implied volatility and time to expiry, measured at the next New York open (or the file time). Dealer exposure per 1% move = gamma × open interest × 100 × price² × 1%, counted positive for calls and negative for puts. This is the usual public convention (dealers assumed long calls and short puts against customers); real dealer positions are not published, so the levels are estimates. The flip is where total exposure, recalculated at each price, crosses zero. NDX AM-settled monthlies are treated as expiring at the 9:30 NY open, NDXP weeklies and dailies at 4:00 PM NY. Holidays are not checked.</p>
+    <p>Gamma levels describe where hedging is likely to slow or speed up price. They are a map, not a signal, and nothing on this page is financial advice.</p>
+  </details>
+</section>
+</main>
+
+<script>
+// CORE-START
+const YEAR = 365 * 86400e3;
+const MON = {Jan:0,Feb:1,Mar:2,Apr:3,May:4,Jun:5,Jul:6,Aug:7,Sep:8,Oct:9,Nov:10,Dec:11};
+const MONL = {January:0,February:1,March:2,April:3,May:4,June:5,July:6,August:7,September:8,October:9,November:10,December:11};
+
+function parseCSVLine(line){
+  const out = []; let cur = '', q = false;
+  for(let i = 0; i < line.length; i++){
+    const c = line[i];
+    if(q){
+      if(c === '"'){ if(line[i+1] === '"'){ cur += '"'; i++; } else q = false; }
+      else cur += c;
+    } else {
+      if(c === '"') q = true;
+      else if(c === ','){ out.push(cur); cur = ''; }
+      else cur += c;
+    }
+  }
+  out.push(cur);
+  return out;
+}
+function nthSundayUTC(y, m, n){
+  const d = new Date(Date.UTC(y, m, 1));
+  const add = (7 - d.getUTCDay()) % 7;
+  return Date.UTC(y, m, 1 + add + 7 * (n - 1));
+}
+// New York UTC offset in hours (-4 summer, -5 winter)
+function nyOffset(utc){
+  const y = new Date(utc).getUTCFullYear();
+  const s = nthSundayUTC(y, 2, 2) + 7 * 3600e3, e = nthSundayUTC(y, 10, 1) + 6 * 3600e3;
+  return (utc >= s && utc < e) ? -4 : -5;
+}
+function nyToUtc(y, m, d, hh, mm){
+  const guess = Date.UTC(y, m, d, hh, mm) + 5 * 3600e3;
+  return Date.UTC(y, m, d, hh, mm) - nyOffset(guess) * 3600e3;
+}
+function nyParts(utc){
+  const d = new Date(utc + nyOffset(utc) * 3600e3);
+  return {y:d.getUTCFullYear(), m:d.getUTCMonth(), d:d.getUTCDate(), dow:d.getUTCDay(), h:d.getUTCHours(), mi:d.getUTCMinutes()};
+}
+// Next regular-session open (9:30 NY) at or after utc; if inside a session, returns utc itself
+function sessionRef(utc){
+  const p = nyParts(utc);
+  for(let k = 0; k < 10; k++){
+    const dt = new Date(Date.UTC(p.y, p.m, p.d + k));
+    const dow = dt.getUTCDay();
+    if(dow === 0 || dow === 6) continue;
+    const open = nyToUtc(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate(), 9, 30);
+    const close = open + 6.5 * 3600e3;
+    if(utc < open) return {ref:open, open, live:false};
+    if(utc < close) return {ref:utc, open, live:true};
+  }
+  return {ref:utc, open:utc, live:false};
+}
+
+function parseChain(text){
+  const lines = text.split(/\r?\n/).filter(l => l.trim().length);
+  let spot = NaN, fileUtc = NaN, hdr = -1;
+  for(let i = 0; i < Math.min(lines.length, 12); i++){
+    const r = parseCSVLine(lines[i]);
+    const j = r.join(' | ');
+    let m = j.match(/Last:\s*([\d,]+\.?\d*)/);
+    if(m && isNaN(spot)) spot = parseFloat(m[1].replace(/,/g, ''));
+    m = j.match(/Date:\s*([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4}),?\s*(?:at\s+)?(\d{1,2}):(\d{2})\s*(AM|PM)?\s*(?:(?:GMT|UTC)\s*([+-]\d{1,2})(?::?(\d{2}))?|(ET|EST|EDT))?/i);
+    if(m && isNaN(fileUtc) && MONL[m[1]] !== undefined){
+      let h = +m[4] % 12; if(m[6] && m[6].toUpperCase() === 'PM') h += 12; if(!m[6]) h = +m[4];
+      const y = +m[3], mo = MONL[m[1]], d = +m[2], mi = +m[5];
+      if(m[7] !== undefined){
+        const off = +m[7] + (m[8] ? Math.sign(+m[7] || 1) * (+m[8]) / 60 : 0);
+        fileUtc = Date.UTC(y, mo, d, h, mi) - off * 3600e3;
+      } else {
+        fileUtc = nyToUtc(y, mo, d, h, mi); // no zone given: assume New York time
+      }
+    }
+    if(r[0] && r[0].trim() === 'Expiration Date'){ hdr = i; break; }
+  }
+  if(hdr < 0) throw new Error('This does not look like the Cboe options file: no "Expiration Date" header row was found.');
+  if(!(spot > 0)) throw new Error('The file has no "Last:" NDX price in its first lines.');
+  const num = s => { const v = parseFloat(String(s).replace(/,/g, '')); return isFinite(v) ? v : 0; };
+  const fixIv = v => v > 3 ? v / 100 : v;
+  const opts = [];
+  for(let i = hdr + 1; i < lines.length; i++){
+    const r = parseCSVLine(lines[i]);
+    if(r.length < 22) continue;
+    const em = r[0].match(/([A-Za-z]{3})\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{4})/);
+    if(!em || MON[em[2]] === undefined) continue;
+    const y = +em[4], mo = MON[em[2]], d = +em[3];
+    const K = num(r[11]);
+    if(!(K > 0)) continue;
+    const am = /^NDX\d/.test(r[1].trim()); // NDX monthlies settle at the open (AM); NDXP at the close
+    const expUtc = nyToUtc(y, mo, d, am ? 9 : 16, am ? 30 : 0);
+    const exp = `${y}-${String(mo+1).padStart(2,'0')}-${String(d).padStart(2,'0')}${am ? ' AM' : ''}`;
+    opts.push({t:'C', K, exp, expUtc, bid:num(r[4]), ask:num(r[5]), iv:fixIv(num(r[7])), delta:num(r[8]), oi:num(r[10])});
+    opts.push({t:'P', K, exp, expUtc, bid:num(r[15]), ask:num(r[16]), iv:fixIv(num(r[18])), delta:num(r[19]), oi:num(r[21])});
+  }
+  if(!opts.length) throw new Error('No option rows could be read from the file.');
+  return {spot, fileUtc, opts};
+}
+
+function bsGamma(S, K, T, iv){
+  if(!(iv > 0) || !(T > 0)) return 0;
+  const v = iv * Math.sqrt(T);
+  const d1 = (Math.log(S / K) + 0.5 * iv * iv * T) / v;
+  return Math.exp(-0.5 * d1 * d1) / 2.5066282746310002 / (S * v);
+}
+function argBest(arr, f){ let b = null, bv = -Infinity; for(const x of arr){ const v = f(x); if(v > bv){ bv = v; b = x; } } return b; }
+
+function analyse(chain, mode){
+  const S = chain.spot;
+  const fu = isFinite(chain.fileUtc) ? chain.fileUtc : Date.now();
+  const sr = sessionRef(fu);
+  const ref = mode === 'file' ? fu : sr.ref;
+  const minT = 3600e3 / YEAR;
+  const opts = chain.opts.filter(o => o.oi > 0 && o.expUtc > ref).map(o => Object.assign({}, o, {T: Math.max((o.expUtc - ref) / YEAR, minT)}));
+  if(!opts.length) throw new Error('Every option in the file has expired before the measurement time.');
+  const g1 = (o, P) => bsGamma(P, o.K, o.T, o.iv) * o.oi * 100 * P * P * 0.01 * (o.t === 'C' ? 1 : -1);
+
+  const st = new Map(), byExp = new Map();
+  let net = 0, cg = 0, pg = 0, coi = 0, poi = 0, cd = 0, pd = 0;
+  for(const o of opts){
+    const v = g1(o, S);
+    net += v;
+    if(o.t === 'C'){ cg += v; coi += o.oi; cd += Math.abs(o.delta) * o.oi; } else { pg += v; poi += o.oi; pd += Math.abs(o.delta) * o.oi; }
+    let s = st.get(o.K); if(!s){ s = {K:o.K, c:0, p:0, coi:0, poi:0}; st.set(o.K, s); }
+    let e = byExp.get(o.exp); if(!e){ e = {exp:o.exp, utc:o.expUtc, c:0, p:0, coi:0, poi:0}; byExp.set(o.exp, e); }
+    if(o.t === 'C'){ s.c += v; s.coi += o.oi; e.c += v; e.coi += o.oi; } else { s.p += v; s.poi += o.oi; e.p += v; e.poi += o.oi; }
+  }
+  const all = [...st.values()].sort((a, b) => a.K - b.K);
+  all.forEach(s => s.n = s.c + s.p);
+  const win = all.filter(s => Math.abs(s.K / S - 1) <= 0.12);
+  const near = all.filter(s => Math.abs(s.K / S - 1) <= 0.10);
+  const above = near.filter(s => s.K > S), below = near.filter(s => s.K < S);
+  const callLevels = above.filter(s => s.c > 0).sort((a, b) => b.c - a.c).slice(0, 5);
+  const putLevels = below.filter(s => s.p < 0).sort((a, b) => a.p - b.p).slice(0, 5);
+  const king = argBest(near, s => Math.abs(s.n));
+  const callOI = argBest(above, s => s.coi), putOI = argBest(below, s => s.poi);
+  const topCallOI = [...all].sort((a, b) => b.coi - a.coi).slice(0, 6);
+  const topPutOI = [...all].sort((a, b) => b.poi - a.poi).slice(0, 6);
+  const globalCall = argBest(near, s => s.c), globalPut = argBest(near, s => -s.p);
+
+  // Profile: total exposure recalculated as if NDX traded at each price
+  const profile = [];
+  const N = 161, lo = S * 0.88, hi = S * 1.12;
+  for(let i = 0; i < N; i++){
+    const P = lo + (hi - lo) * i / (N - 1);
+    let t = 0; for(const o of opts) t += g1(o, P);
+    profile.push({P, v:t});
+  }
+  let flip = null, bestD = Infinity;
+  for(let i = 1; i < N; i++){
+    const a = profile[i-1], b = profile[i];
+    if((a.v < 0) !== (b.v < 0)){
+      const x = a.P + (b.P - a.P) * (0 - a.v) / (b.v - a.v);
+      if(Math.abs(x - S) < bestD){ bestD = Math.abs(x - S); flip = x; }
+    }
+  }
+
+  // Expected move and nearest expiry
+  const exps = [...byExp.values()].sort((a, b) => a.utc - b.utc);
+  const e0 = exps[0];
+  const o0 = opts.filter(o => o.exp === e0.exp);
+  const ks = [...new Set(o0.map(o => o.K))];
+  const atmK = ks.reduce((a, b) => Math.abs(b - S) < Math.abs(a - S) ? b : a, ks[0]);
+  const atmC = o0.find(o => o.K === atmK && o.t === 'C'), atmP = o0.find(o => o.K === atmK && o.t === 'P');
+  const ivs = [atmC, atmP].filter(o => o && o.iv > 0).map(o => o.iv);
+  let atmIV = ivs.length ? ivs.reduce((a, b) => a + b, 0) / ivs.length : 0;
+  if(!(atmIV > 0)){
+    const cand = opts.filter(o => o.iv > 0).sort((a, b) => Math.abs(a.K - S) - Math.abs(b.K - S) || a.T - b.T)[0];
+    atmIV = cand ? cand.iv : 0.2;
+  }
+  const em = S * atmIV * Math.sqrt(1 / 252);
+  const mid = o => (o && o.bid > 0 && o.ask > 0) ? (o.bid + o.ask) / 2 : NaN;
+  const straddle = mid(atmC) + mid(atmP);
+  // Max pain on the nearest expiry
+  let maxPain = null, bestPain = Infinity;
+  for(const K of ks){
+    let pain = 0;
+    for(const o of o0) pain += o.oi * (o.t === 'C' ? Math.max(0, K - o.K) : Math.max(0, o.K - K));
+    if(pain < bestPain){ bestPain = pain; maxPain = K; }
+  }
+  // 25-delta skew on the expiry nearest to 30 days
+  const e30 = exps.reduce((a, b) => Math.abs(b.utc - ref - 30 * 86400e3) < Math.abs(a.utc - ref - 30 * 86400e3) ? b : a, exps[0]);
+  const all30 = chain.opts.filter(o => o.exp === e30.exp && o.iv > 0 && o.delta !== 0);
+  const p25 = all30.filter(o => o.t === 'P').sort((a, b) => Math.abs(a.delta + 0.25) - Math.abs(b.delta + 0.25))[0];
+  const c25 = all30.filter(o => o.t === 'C').sort((a, b) => Math.abs(a.delta - 0.25) - Math.abs(b.delta - 0.25))[0];
+  const skew = (p25 && c25) ? {exp:e30.exp, putIV:p25.iv, callIV:c25.iv, putK:p25.K, callK:c25.K, v:(p25.iv - c25.iv) * 100} : null;
+
+  const absTot = exps.reduce((a, e) => a + Math.abs(e.c) + Math.abs(e.p), 0) || 1;
+  const wk = exps.filter(e => e.utc - ref <= 7 * 86400e3);
+  const conc = {
+    next: (Math.abs(e0.c) + Math.abs(e0.p)) / absTot,
+    week: wk.reduce((a, e) => a + Math.abs(e.c) + Math.abs(e.p), 0) / absTot,
+    biggest: argBest(exps, e => Math.abs(e.c) + Math.abs(e.p))
+  };
+  const oiMap = all.filter(s => Math.abs(s.K / S - 1) <= 0.08).map(s => [s.K, s.coi, s.poi]);
+
+  return {
+    S, fileUtc: fu, refUtc: ref, live: sr.live, openUtc: sr.open, mode, count: opts.length,
+    net, cg, pg, coi, poi, pcr: coi ? poi / coi : 0, putDeltaShare: (cd + pd) ? pd / (cd + pd) : 0,
+    strikes: win, callLevels, putLevels, callWall: callLevels[0] || null, putWall: putLevels[0] || null,
+    king, callOI, putOI, topCallOI, topPutOI, globalCall, globalPut,
+    profile, flip, em, atmIV, straddle: isFinite(straddle) ? straddle : null,
+    nextExp: e0.exp, maxPain, skew, expiries: exps.slice(0, 26).map(e => ({exp:e.exp, c:e.c, p:e.p, coi:e.coi, poi:e.poi})),
+    conc: {next: conc.next, week: conc.week, biggest: conc.biggest ? conc.biggest.exp : null, biggestP: conc.biggest ? conc.biggest.p : 0},
+    oiMap
+  };
+}
+// CORE-END
+
+// ---------- formatting ----------
+const $ = id => document.getElementById(id);
+const fmt = (n, d = 0) => (n == null || !isFinite(n)) ? '–' : Number(n).toLocaleString('en-US', {minimumFractionDigits:d, maximumFractionDigits:d});
+const fmtUSD = v => { if(v == null || !isFinite(v)) return '–'; const a = Math.abs(v), s = v < 0 ? '-' : ''; return a >= 1e9 ? `${s}$${(a/1e9).toFixed(2)}B` : a >= 1e6 ? `${s}$${(a/1e6).toFixed(0)}M` : a >= 1e3 ? `${s}$${(a/1e3).toFixed(0)}K` : `${s}$${a.toFixed(0)}`; };
+const fmtK = v => { const a = Math.abs(v); return a >= 1000 ? (v/1000).toFixed(a >= 10000 ? 0 : 1) + 'K' : fmt(v); };
+const pct = v => (v * 100).toFixed(0) + '%';
+function fmtTime(utc, offH){ const d = new Date(utc + offH * 3600e3); let h = d.getUTCHours(); const m = String(d.getUTCMinutes()).padStart(2, '0'); const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return `${h}:${m} ${ap}`; }
+const pkt = utc => fmtTime(utc, 5);
+const nyt = utc => fmtTime(utc, nyOffset(utc));
+function fmtDate(utc, offH){ const d = new Date(utc + offH * 3600e3); return d.toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric', year:'numeric', timeZone:'UTC'}); }
+
+// ---------- storage ----------
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); return true; } catch(e){ return false; } }
+};
+const INPUTS = ['chartName','basis','priceNow','refMode','cotIdx','cotChg','amTrend','pmLabel','red','redTime','contract','maxRisk'];
+function readInputs(){ const o = {}; INPUTS.forEach(k => o[k] = $(k).value); return o; }
+function loadInputs(){ const o = store.get('gamma-inputs', {}); INPUTS.forEach(k => { if(o[k] !== undefined) $(k).value = o[k]; }); }
+
+let CHAIN = null, A = null;
+
+// ---------- regime and plan ----------
+function regimeAt(P, A){
+  const band = Math.max(A.S * 0.0025, 0.1 * A.em);
+  if(A.flip == null) return {key: A.net < 0 ? 'neg' : 'pos', band, dist: null};
+  const d = P - A.flip;
+  if(Math.abs(d) <= band) return {key:'tr', band, dist:d};
+  return {key: d > 0 ? 'pos' : 'neg', band, dist:d};
+}
+const REG = {
+  neg: {name:'Negative gamma', cls:'b-neg', short:'trending: dealers amplify moves', family:'Breakout and continuation models'},
+  pos: {name:'Positive gamma', cls:'b-pos', short:'mean-reverting: dealers dampen moves', family:'Fade and range models'},
+  tr:  {name:'Near the flip', cls:'b-tr', short:'transition: regime can change either way', family:'Wait for acceptance, then switch'}
+};
+
+function levelList(A){
+  const L = [];
+  const add = (K, label, kind) => {
+    if(K == null || !isFinite(K)) return;
+    const ex = L.find(l => Math.abs(l.K - K) < 0.5);
+    if(ex){ ex.labels.push(label); if(['flip','king','call','put'].includes(kind) && !['flip','king','call','put'].includes(ex.kind)) ex.kind = kind; }
+    else L.push({K, labels:[label], kind});
+  };
+  add(A.flip, 'Gamma flip', 'flip');
+  if(A.king) add(A.king.K, 'King node (magnet)', 'king');
+  if(A.callWall) add(A.callWall.K, 'Call wall', 'call');
+  if(A.putWall) add(A.putWall.K, 'Put wall', 'put');
+  A.callLevels.slice(1, 4).forEach((s, i) => add(s.K, `Call level #${i+2}`, 'call2'));
+  A.putLevels.slice(1, 4).forEach((s, i) => add(s.K, `Put level #${i+2}`, 'put2'));
+  if(A.callOI) add(A.callOI.K, 'Largest call OI above', 'oi');
+  if(A.putOI) add(A.putOI.K, 'Largest put OI below', 'oi');
+  add(A.maxPain, `Max pain (${A.nextExp})`, 'mp');
+  add(A.S + A.em, 'Expected move high', 'em');
+  add(A.S - A.em, 'Expected move low', 'em');
+  return L.sort((a, b) => b.K - a.K);
+}
+const KIND_COLOR = {flip:'#e3b341', king:'#a371f7', call:'#3fb950', put:'#f85149', call2:'#2ea043', put2:'#da3633', oi:'#39c5cf', mp:'#8b949e', em:'#58a6ff'};
+
+function context(A, inp){
+  const basis = parseFloat(inp.basis);
+  const hasBasis = isFinite(basis);
+  const b = hasBasis ? basis : 0;
+  const pn = parseFloat(inp.priceNow);
+  const P = isFinite(pn) ? pn - b : A.S;
+  const L = levelList(A);
+  const sig = L.filter(l => ['flip','king','call','put','call2','put2'].includes(l.kind));
+  const above = sig.filter(l => l.K > P + 1).sort((a, b) => a.K - b.K);
+  const below = sig.filter(l => l.K < P - 1).sort((a, b) => b.K - a.K);
+  const chart = inp.chartName || 'NQ';
+  const lv = K => (K == null || !isFinite(K)) ? '–' : (hasBasis ? `${fmt(K + b, 0)} ${chart} (NDX ${fmt(K)})` : `NDX ${fmt(K)}`);
+  const ch = K => hasBasis ? fmt(K + b, 0) : fmt(K, 0);
+  return {basis:b, hasBasis, P, L, R1:above[0], R2:above[1], S1:below[0], S2:below[1], chart, lv, ch, reg:regimeAt(P, A)};
+}
+
+function cotRead(inp){
+  const idx = parseFloat(inp.cotIdx);
+  const crowd = !isFinite(idx) ? 'unknown' : idx >= 80 ? 'long' : idx <= 20 ? 'short' : 'neutral';
+  return {idx, crowd, chg: inp.cotChg, am: inp.amTrend};
+}
+const MATRIX = {
+  pos: {short:'Slow grind up as shorts cover; the king node and call wall act as magnets.',
+        long:'Range-bound and complacent; fade moves into the call wall.',
+        neutral:'Range and pinning, with no positioning fuel either way. Fade the edges.',
+        unknown:'Range and pinning likely. Enter the COT index to sharpen this.'},
+  neg: {short:'Chop with violent upside squeezes if price reclaims the king node or the flip.',
+        long:'Highest risk: long liquidation can cascade through the put wall.',
+        neutral:'Trend-day conditions without crowding: direction comes from the first accepted break, with room for funds to add in that direction.',
+        unknown:'Trend-day conditions. Enter the COT index to see whether positioning adds fuel.'},
+  tr:  {short:'Near the flip with funds crowded short: a reclaim of the flip can turn into a squeeze.',
+        long:'Near the flip with funds crowded long: a loss of the flip can start a liquidation.',
+        neutral:'Near the flip: wait for the regime to settle before choosing models.',
+        unknown:'Near the flip: wait for the regime to settle before choosing models.'}
+};
+function lean(inp){
+  let s = 0; const why = [];
+  if(inp.pmLabel === 'bull'){ s += 2; why.push('Pre-Market shows buy-side confluence'); }
+  if(inp.pmLabel === 'bear'){ s -= 2; why.push('Pre-Market shows sell-side confluence'); }
+  if(inp.cotChg === 'up'){ s += 1; why.push('Leveraged Funds added longs last week'); }
+  if(inp.cotChg === 'down'){ s -= 1; why.push('Leveraged Funds sold or shorted last week'); }
+  if(inp.amTrend === 'up'){ s += 0.5; why.push('Asset Managers are adding'); }
+  if(inp.amTrend === 'down'){ s -= 0.5; why.push('Asset Managers are reducing'); }
+  return {dir: s >= 1 ? 'bull' : s <= -1 ? 'bear' : 'none', score:s, why};
+}
+
+function buildPaths(A, inp, c){
+  const {R1, R2, S1, S2, lv} = c;
+  const rk = c.reg.key;
+  const f = rk === 'neg' ? 0.20 : rk === 'pos' ? 0.12 : 0.15;
+  const stopPts = Math.max(10, Math.round(f * A.em));
+  const kingK = A.king ? A.king.K : null;
+  const emLo = A.S - A.em, emHi = A.S + A.em;
+  const r1 = R1 ? lv(R1.K) : 'the session high', s1 = S1 ? lv(S1.K) : 'the session low';
+  // Next levels beyond a price in one direction, nearest first, with the expected-move edge as the last stop
+  const tgts = (from, dir) => {
+    const cand = c.L.filter(l => ['flip','king','call','put','call2','put2','em'].includes(l.kind) && (dir > 0 ? l.K > from + 1 : l.K < from - 1))
+      .sort((a, b) => dir > 0 ? a.K - b.K : b.K - a.K);
+    const out = []; for(const l of cand){ out.push(`${l.kind === 'em' ? 'expected-move ' + (dir > 0 ? 'high' : 'low') : l.labels[0].toLowerCase()} ${lv(l.K)}`); if(out.length >= 3) break; }
+    return out.length ? out : [dir > 0 ? 'session high' : 'session low'];
+  };
+  const paths = [];
+  if(rk === 'neg'){
+    paths.push({side:'bear', name:'Downside continuation',
+      trigger:`Rejection at ${r1} (wick through and a 5-min close back below, or an IFVG on 1 to 5 min), or a 5-min body close below ${s1} followed by a failed retest.`,
+      entry:`On the retest from below (1-min market structure shift or FVG). Models: Gamma-level break and retest, IFVG with displacement, IB extension.`,
+      stop:`Above the rejection swing; cap ${stopPts} points.`,
+      targets: tgts(c.P, -1),
+      invalid:`Two 5-min closes back above ${r1}.`});
+    paths.push({side:'bull', name:'Upside squeeze',
+      trigger:`Two 5-min closes above ${r1}, then a retest that holds.`,
+      entry:`On the retest hold of ${r1}. Models: Gamma-level break and retest, opening drive continuation.`,
+      stop:`Back below ${r1}; cap ${stopPts} points.`,
+      targets: tgts(R1 ? R1.K : c.P, 1),
+      invalid:`A 5-min close back below ${r1}.`});
+  } else if(rk === 'pos'){
+    const tgtDown = [S1 && kingK != null && S1.K >= kingK ? lv(S1.K) : null, kingK != null && kingK < c.P ? `king node ${lv(kingK)}` : null].filter(Boolean);
+    const tgtUp = [R1 && kingK != null && R1.K <= kingK ? lv(R1.K) : null, kingK != null && kingK > c.P ? `king node ${lv(kingK)}` : null].filter(Boolean);
+    paths.push({side:'bear', name:'Fade the upper edge',
+      trigger:`A sweep above ${r1} that closes back below it (turtle soup or failed IB break).`,
+      entry:`On the 1-min structure shift after the reclaim. Models: Turtle soup at the walls, IB fade, VWAP band reversion.`,
+      stop:`Above the sweep wick; cap ${stopPts} points.`,
+      targets: tgtDown.length ? tgtDown : [s1], invalid:`Two 5-min closes above ${r1}: stop fading, the range is breaking.`});
+    paths.push({side:'bull', name:'Fade the lower edge',
+      trigger:`A sweep below ${s1} that closes back above it.`,
+      entry:`On the 1-min structure shift after the reclaim. Models: Turtle soup at the walls, value-area reversion, wall-to-wall with SMT.`,
+      stop:`Below the sweep wick; cap ${stopPts} points.`,
+      targets: tgtUp.length ? tgtUp : [r1], invalid:`Two 5-min closes below ${s1}.`});
+  } else {
+    paths.push({side:'wait', name:'Wait for the regime to settle',
+      trigger:`Two consecutive 30-min closes on one side of the flip at ${lv(A.flip)}.`,
+      entry:`Above it: switch to the positive-gamma fade plan. Below it: switch to the negative-gamma continuation plan. Re-upload a fresh file once it settles.`,
+      stop:`Half size until then; cap ${stopPts} points.`, targets:[`${r1} above, ${s1} below`], invalid:`–`});
+  }
+  return {paths, stopPts};
+}
+
+// ---------- charts ----------
+function ticks(min, max, n = 6){
+  const span = max - min; if(!(span > 0)) return [min];
+  const raw = span / n, p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p;
+  const step = (m < 1.5 ? 1 : m < 3 ? 2 : m < 7 ? 5 : 10) * p;
+  const out = []; for(let v = Math.ceil(min / step) * step; v <= max + 1e-9; v += step) out.push(+v.toFixed(10));
+  return out;
+}
+function wrap(W, H, inner, title){ return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img"><text x="12" y="18" class="ttl">${title || ''}</text>${inner}</svg>`; }
+function markersSvg(ms, X, top, bot, xmin, xmax){
+  let s = ''; const rows = [-1e9, -1e9, -1e9, -1e9];
+  (ms || []).filter(m => m && isFinite(m.x) && m.x >= xmin && m.x <= xmax).sort((a, b) => a.x - b.x).forEach(m => {
+    const x = X(m.x);
+    let r = rows.findIndex(v => x - v > 120); if(r < 0) r = 0; rows[r] = x;
+    s += `<line x1="${x}" x2="${x}" y1="${top}" y2="${bot}" stroke="${m.color}" stroke-width="1.5" ${m.dash ? 'stroke-dasharray="5 4"' : ''}/>`;
+    s += `<text x="${x + 3}" y="${top - 4 - r * 11}" style="fill:${m.color};font-size:10px">${m.label}</text>`;
+  });
+  return s;
+}
+function chartStrikeBars(o){
+  const W = 960, H = o.h || 330, ml = 64, mr = 16, mt = 70, mb = 30, pw = W - ml - mr, ph = H - mt - mb;
+  let ymax = 0, ymin = 0;
+  o.items.forEach(d => { ymax = Math.max(ymax, d.up || 0); ymin = Math.min(ymin, d.down || 0); });
+  if(ymax === 0 && ymin === 0) ymax = 1;
+  const pad = (ymax - ymin) * 0.06; ymax += pad; if(ymin < 0) ymin -= pad;
+  const X = x => ml + (x - o.xmin) / (o.xmax - o.xmin) * pw, Y = y => mt + (ymax - y) / (ymax - ymin) * ph;
+  const xs = o.items.map(d => d.x); let step = Infinity;
+  for(let i = 1; i < xs.length; i++){ const d = xs[i] - xs[i-1]; if(d > 0 && d < step) step = d; }
+  if(!isFinite(step)) step = (o.xmax - o.xmin) / 60;
+  const bw = Math.max(1.2, Math.min(12, step / (o.xmax - o.xmin) * pw * 0.8));
+  let s = '';
+  ticks(ymin, ymax, 5).forEach(t => { s += `<line x1="${ml}" x2="${W-mr}" y1="${Y(t)}" y2="${Y(t)}" class="grid"/><text x="${ml-6}" y="${Y(t)+4}" text-anchor="end">${o.yFmt(t)}</text>`; });
+  ticks(o.xmin, o.xmax, 8).forEach(t => { s += `<text x="${X(t)}" y="${H-mb+16}" text-anchor="middle">${fmt(t)}</text>`; });
+  s += `<line x1="${ml}" x2="${W-mr}" y1="${Y(0)}" y2="${Y(0)}" class="zero"/>`;
+  o.items.forEach(d => {
+    if(d.x < o.xmin || d.x > o.xmax) return;
+    const tip = `<title>${fmt(d.x)}: ${o.tip(d)}</title>`;
+    if(d.up > 0) s += `<rect x="${(X(d.x)-bw/2).toFixed(1)}" y="${Y(d.up).toFixed(1)}" width="${bw.toFixed(1)}" height="${(Y(0)-Y(d.up)).toFixed(1)}" fill="${o.upColor}">${tip}</rect>`;
+    if(d.down < 0) s += `<rect x="${(X(d.x)-bw/2).toFixed(1)}" y="${Y(0).toFixed(1)}" width="${bw.toFixed(1)}" height="${(Y(d.down)-Y(0)).toFixed(1)}" fill="${o.downColor}">${tip}</rect>`;
+  });
+  s += markersSvg(o.markers, X, mt, H - mb, o.xmin, o.xmax);
+  s += `<text x="${W-mr}" y="18" text-anchor="end">${o.legend || ''}</text>`;
+  return wrap(W, H, s, o.title);
+}
+function chartProfile(A, markers){
+  const pts = A.profile, W = 960, H = 330, ml = 64, mr = 16, mt = 70, mb = 30, pw = W - ml - mr, ph = H - mt - mb;
+  const xmin = pts[0].P, xmax = pts[pts.length-1].P;
+  let ymin = Math.min(0, ...pts.map(p => p.v)), ymax = Math.max(0, ...pts.map(p => p.v));
+  const pad = (ymax - ymin) * 0.06 || 1; ymax += pad; ymin -= pad;
+  const X = x => ml + (x - xmin) / (xmax - xmin) * pw, Y = y => mt + (ymax - y) / (ymax - ymin) * ph;
+  let s = '';
+  ticks(ymin, ymax, 5).forEach(t => { s += `<line x1="${ml}" x2="${W-mr}" y1="${Y(t)}" y2="${Y(t)}" class="grid"/><text x="${ml-6}" y="${Y(t)+4}" text-anchor="end">${fmtUSD(t)}</text>`; });
+  ticks(xmin, xmax, 8).forEach(t => { s += `<text x="${X(t)}" y="${H-mb+16}" text-anchor="middle">${fmt(t)}</text>`; });
+  for(let i = 1; i < pts.length; i++){
+    const a = pts[i-1], b = pts[i], col = (a.v + b.v) / 2 >= 0 ? '#3fb950' : '#f85149';
+    s += `<polygon points="${X(a.P).toFixed(1)},${Y(a.v).toFixed(1)} ${X(b.P).toFixed(1)},${Y(b.v).toFixed(1)} ${X(b.P).toFixed(1)},${Y(0).toFixed(1)} ${X(a.P).toFixed(1)},${Y(0).toFixed(1)}" fill="${col}" fill-opacity=".18"/>`;
+    s += `<line x1="${X(a.P).toFixed(1)}" y1="${Y(a.v).toFixed(1)}" x2="${X(b.P).toFixed(1)}" y2="${Y(b.v).toFixed(1)}" stroke="${col}" stroke-width="2"/>`;
+  }
+  s += `<line x1="${ml}" x2="${W-mr}" y1="${Y(0)}" y2="${Y(0)}" class="zero"/>`;
+  s += markersSvg(markers, X, mt, H - mb, xmin, xmax);
+  s += `<text x="${W-mr}" y="18" text-anchor="end">Green: positive gamma (dampening). Red: negative gamma (amplifying).</text>`;
+  return wrap(W, H, s, 'Gamma profile: total dealer exposure if NDX traded at each price');
+}
+function chartCategory(o){
+  const W = 960, H = 300, ml = 64, mr = 16, mt = 34, mb = 70, pw = W - ml - mr, ph = H - mt - mb;
+  let ymax = 0, ymin = 0; o.items.forEach(d => { ymax = Math.max(ymax, d.up); ymin = Math.min(ymin, d.down); });
+  if(ymax === 0 && ymin === 0) ymax = 1;
+  const pad = (ymax - ymin) * 0.06; ymax += pad; if(ymin < 0) ymin -= pad;
+  const n = o.items.length, band = pw / Math.max(n, 1), bw = Math.max(3, band * 0.6);
+  const Y = y => mt + (ymax - y) / (ymax - ymin) * ph;
+  let s = '';
+  ticks(ymin, ymax, 5).forEach(t => { s += `<line x1="${ml}" x2="${W-mr}" y1="${Y(t)}" y2="${Y(t)}" class="grid"/><text x="${ml-6}" y="${Y(t)+4}" text-anchor="end">${o.yFmt(t)}</text>`; });
+  s += `<line x1="${ml}" x2="${W-mr}" y1="${Y(0)}" y2="${Y(0)}" class="zero"/>`;
+  o.items.forEach((d, i) => {
+    const cx = ml + band * (i + 0.5), tip = `<title>${d.label}: ${o.tip(d)}</title>`;
+    if(d.up > 0) s += `<rect x="${(cx-bw/2).toFixed(1)}" y="${Y(d.up).toFixed(1)}" width="${bw.toFixed(1)}" height="${(Y(0)-Y(d.up)).toFixed(1)}" fill="${o.upColor}">${tip}</rect>`;
+    if(d.down < 0) s += `<rect x="${(cx-bw/2).toFixed(1)}" y="${Y(0).toFixed(1)}" width="${bw.toFixed(1)}" height="${(Y(d.down)-Y(0)).toFixed(1)}" fill="${o.downColor}">${tip}</rect>`;
+    s += `<text transform="translate(${cx+3},${H-mb+8}) rotate(60)" style="font-size:10px">${d.label}</text>`;
+  });
+  s += `<text x="${W-mr}" y="18" text-anchor="end">${o.legend || ''}</text>`;
+  return wrap(W, H, s, o.title);
+}
+function chartLadder(A, c){
+  const L = c.L, W = 960, H = 560, mt = 30, mb = 20;
+  const ks = L.map(l => l.K).concat([c.P]);
+  let lo = Math.min(...ks), hi = Math.max(...ks); const pad = (hi - lo) * 0.05; lo -= pad; hi += pad;
+  const Y = k => mt + (hi - k) / (hi - lo) * (H - mt - mb);
+  let s = '';
+  if(A.flip != null && A.flip > lo && A.flip < hi){
+    s += `<rect x="0" y="${mt}" width="${W}" height="${Y(A.flip)-mt}" fill="#3fb950" fill-opacity=".07"/>`;
+    s += `<rect x="0" y="${Y(A.flip)}" width="${W}" height="${H-mb-Y(A.flip)}" fill="#f85149" fill-opacity=".07"/>`;
+    s += `<text x="${W-10}" y="${mt+14}" text-anchor="end" style="fill:#56d364">Positive gamma above the flip: fades and ranges</text>`;
+    s += `<text x="${W-10}" y="${H-mb-6}" text-anchor="end" style="fill:#ff7b72">Negative gamma below the flip: breakouts and trends</text>`;
+  }
+  let lastY = -1e9;
+  L.forEach(l => {
+    const y = Y(l.K), col = KIND_COLOR[l.kind] || '#8b949e';
+    const ty = Math.max(y + 4, lastY + 13); lastY = ty;
+    const dash = (l.kind === 'em' || l.kind === 'mp' || l.kind === 'oi') ? 'stroke-dasharray="4 4"' : '';
+    s += `<line x1="250" x2="700" y1="${y}" y2="${y}" stroke="${col}" stroke-width="${['flip','king','call','put'].includes(l.kind) ? 2.5 : 1.2}" ${dash}/>`;
+    s += `<text x="242" y="${ty}" text-anchor="end" style="fill:${col};font-size:12px">${l.labels.join(' · ')}</text>`;
+    s += `<text x="708" y="${ty}" style="fill:var(--text);font-size:12px">${c.hasBasis ? fmt(l.K + c.basis) + ' ' + c.chart : ''}  <tspan style="fill:#8b949e">NDX ${fmt(l.K)}</tspan></text>`;
+  });
+  const py = Y(c.P);
+  s += `<polygon points="246,${py} 258,${py-6} 258,${py+6}" fill="#58a6ff"/><line x1="258" x2="700" y1="${py}" y2="${py}" stroke="#58a6ff" stroke-dasharray="2 3"/>`;
+  s += `<text x="460" y="${py-5}" style="fill:#58a6ff;font-size:12px">${$('priceNow').value ? 'Your price' : 'Spot (file)'} ${c.hasBasis ? fmt(c.P + c.basis) + ' ' + c.chart + ' · ' : ''}NDX ${fmt(c.P)}</text>`;
+  return wrap(W, H, s, 'Level map');
+}
+function chartHistory(hist){
+  const W = 960, H = 280, ml = 64, mr = 110, mt = 34, mb = 40, pw = W - ml - mr, ph = H - mt - mb;
+  const keys = [['S','Spot','#58a6ff'],['flip','Flip','#e3b341'],['king','King node','#a371f7'],['callWall','Call wall','#3fb950'],['putWall','Put wall','#f85149']];
+  const vals = []; hist.forEach(h => keys.forEach(k => { if(isFinite(h[k[0]])) vals.push(h[k[0]]); }));
+  let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * 0.08 || 50; lo -= pad; hi += pad;
+  const n = hist.length, X = i => ml + (n === 1 ? pw / 2 : i / (n - 1) * pw), Y = v => mt + (hi - v) / (hi - lo) * ph;
+  let s = '';
+  ticks(lo, hi, 5).forEach(t => { s += `<line x1="${ml}" x2="${ml+pw}" y1="${Y(t)}" y2="${Y(t)}" class="grid"/><text x="${ml-6}" y="${Y(t)+4}" text-anchor="end">${fmt(t)}</text>`; });
+  hist.forEach((h, i) => { s += `<text x="${X(i)}" y="${H-mb+16}" text-anchor="middle" style="font-size:10px">${fmtDate(h.fileUtc, 5).replace(/, \d{4}$/, '')}</text>`; });
+  keys.forEach(([k, name, col], j) => {
+    const p = hist.map((h, i) => isFinite(h[k]) ? `${X(i).toFixed(1)},${Y(h[k]).toFixed(1)}` : null).filter(Boolean);
+    if(p.length > 1) s += `<polyline points="${p.join(' ')}" fill="none" stroke="${col}" stroke-width="2"/>`;
+    p.forEach(q => { const [x, y] = q.split(','); s += `<circle cx="${x}" cy="${y}" r="3" fill="${col}"/>`; });
+    s += `<text x="${ml+pw+10}" y="${mt+14+j*16}" style="fill:${col}">${name}</text>`;
+  });
+  return wrap(W, H, s, 'Levels across your uploads');
+}
+
+// ---------- model library ----------
+const NEG_MODELS = [
+  {name:'IB extension breakout', when:'Negative gamma; the Initial Balance (9:30 to 10:30 NY, 7:30 to 8:30 PM PKT) is normal or narrow, well under the expected move.',
+   trigger:'A 5-min body close beyond the IB high or low with displacement, ideally through a gamma level.',
+   entry:'First pullback to the broken IB edge or into the FVG the breakout candle left.',
+   stop:'Back inside the IB past its midpoint (IB50).', target:'1.5× and 2× IB extensions, then the next gamma level in that direction.',
+   skip:'The IB is already as wide as the expected move; the break happens in NY lunch (12:00 to 1:30 NY).',
+   today:c => `Breaks toward ${c.R1 ? c.lv(c.R1.K) : 'new highs'} (up) or ${c.S1 ? c.lv(c.S1.K) : 'new lows'} (down) after 8:30 PM PKT.`},
+  {name:'Opening drive continuation', when:'Price leaves the 9:30 open hard in one direction with relative volume of 1.5 or more.',
+   trigger:'Open sits in the top or bottom 20% of the first 30-min range and price keeps moving away from it.',
+   entry:'First 1 to 5 min pullback into an FVG or VWAP in the drive direction.',
+   stop:'Beyond the opening price or the pullback swing.', target:'Next gamma level, then the expected-move edge.',
+   skip:'The drive runs straight into a wall and stalls; a red-folder release is due within 15 minutes.',
+   today:c => `Watch the first 15 minutes from 7:30 PM PKT; first targets ${c.R1 ? c.lv(c.R1.K) : '–'} up or ${c.S1 ? c.lv(c.S1.K) : '–'} down.`},
+  {name:'AMD continuation (distribution phase)', when:'Asia built a range, London swept one side of it (manipulation), and New York breaks the other way.',
+   trigger:'A New York displacement candle closes back through the Asia range after the London sweep.',
+   entry:'The breaker block or FVG left by that displacement.',
+   stop:'Beyond the manipulation swing.', target:'Next gamma level, then the wall. In negative gamma, expect continuation through a wall rather than a reversal (the "X" phase continues).',
+   skip:'No clear London sweep; NY opens inside the Asia range and stays there.',
+   today:c => `Mark the Asia high and low; the continuation target is ${c.S1 ? c.lv(c.S1.K) : '–'} or ${c.R1 ? c.lv(c.R1.K) : '–'}, whichever side breaks.`},
+  {name:'IFVG with displacement', when:'An FVG that should hold fails and gets closed through (change in state of delivery).',
+   trigger:'A candle body closes completely through the opposing FVG on 1 to 5 min; a wick alone does not count.',
+   entry:'Retest of the inverted gap, ideally at its 50% (consequent encroachment).',
+   stop:'Beyond the far side of the IFVG.', target:'Next liquidity pool and gamma level.',
+   skip:'Small, hesitant candles; the inversion happens in the middle of the range with no level nearby.',
+   today:c => `Best when the inversion happens at ${c.R1 ? c.lv(c.R1.K) : 'the nearest level'} or ${c.S1 ? c.lv(c.S1.K) : 'the nearest level'}.`},
+  {name:'Gamma-level break and retest', when:'Price closes through the king node, a wall or the flip in negative gamma.',
+   trigger:'5-min body close through the level, then a retest from the other side that holds.',
+   entry:'On the retest hold (rejection candle or 1-min structure shift).',
+   stop:'Two 5-min closes back across the level.', target:'Next level; below the put wall levels thin out, so use the expected-move low.',
+   skip:'The retest closes back through the level with a body.',
+   today:c => `Levels to break: ${[c.R1, c.S1].filter(Boolean).map(l => c.lv(l.K)).join(' and ') || '–'}.`},
+  {name:'Silver Bullet continuation', when:'10:00 to 11:00 NY (8:00 to 9:00 PM PKT), after the opening move has chosen a direction.',
+   trigger:'The first FVG that forms in the window in the direction of the morning break.',
+   entry:'Limit order at the FVG.', stop:'Beyond the swing that created the FVG.', target:'Nearest liquidity, then the next gamma level.',
+   skip:'The morning has no direction yet; the FVG points into a wall less than 1R away.',
+   today:c => `Direction from the first accepted break of ${c.R1 ? c.lv(c.R1.K) : '–'} / ${c.S1 ? c.lv(c.S1.K) : '–'}.`},
+  {name:'LVN vacuum run (volume profile)', when:'Price accepts into a low-volume node; in negative gamma it tends to travel through it quickly.',
+   trigger:'Break into the LVN and a retest of its edge that holds.',
+   entry:'On the retest of the LVN edge.', stop:'Back inside the prior high-volume area.', target:'The next high-volume node or POC, or the next gamma level, whichever is closer.',
+   skip:'Volume dries up at the LVN edge (absorption): that is a fade, not a run.',
+   today:c => 'Compare your volume profile LVNs with the gamma levels; an LVN between two gamma levels is the cleanest run.'},
+  {name:'High-impact news displacement', when:'Red-folder days (8:30 or 10:00 NY = 6:30 or 8:00 PM PKT). Negative gamma makes releases extend further.',
+   trigger:'After the release spike settles, the first 1 to 5 min displacement candle that closes beyond the spike range.',
+   entry:'Retracement into that displacement\'s FVG.', stop:'Beyond the spike extreme.', target:'Next gamma level.',
+   skip:'The first minute; trading the spike itself. Use half size for the first 15 minutes.',
+   today:c => 'Only if a red-folder event is entered above.'}
+];
+const POS_MODELS = [
+  {name:'IB fade (failed IB break)', when:'Positive gamma; the IB is normal or wide.',
+   trigger:'A probe beyond the IB high or low that closes back inside on 5 min, ideally at a wall, call or put level, or an LVN.',
+   entry:'On the close back inside or the 1-min structure shift.', stop:'Beyond the probe wick.', target:'IB midpoint, then the opposite IB edge or the king node.',
+   skip:'The probe has relative volume of 1.5 or more and holds two closes outside.',
+   today:c => `Fade probes beyond the IB that tag ${c.R1 ? c.lv(c.R1.K) : '–'} or ${c.S1 ? c.lv(c.S1.K) : '–'}.`},
+  {name:'Value-area reversion (80% rule)', when:'The open is outside yesterday\'s value area.',
+   trigger:'Price re-enters the value area and holds inside for two consecutive 30-min periods.',
+   entry:'Pullback to the value-area edge.', stop:'Back outside the value area.', target:'The opposite value-area edge, through the POC.',
+   skip:'Acceptance outside the value area for the first hour.',
+   today:c => `If the value-area edge lines up with ${c.A.king ? 'the king node ' + c.lv(c.A.king.K) : 'a gamma level'}, the reversion is stronger.`},
+  {name:'Turtle soup at the walls', when:'Price runs a wall, a prior-day high/low or equal highs/lows.',
+   trigger:'A wick sweep beyond the level and a close back inside.',
+   entry:'1-min structure shift after the reclaim, or the FVG it leaves.', stop:'Beyond the sweep wick.', target:'The king node, then the opposite level.',
+   skip:'Body closes beyond the level with displacement: that is a breakout.',
+   today:c => `Walls: call ${c.A.callWall ? c.lv(c.A.callWall.K) : '–'}, put ${c.A.putWall ? c.lv(c.A.putWall.K) : '–'}.`},
+  {name:'King-node pin (magnet)', when:'Price within about 0.5% of the king node, especially after 1:30 PM NY (11:30 PM PKT) and on expiry days.',
+   trigger:'An extension away from the king node that loses momentum (ES or YM not confirming: SMT).',
+   entry:'Fade back toward the king node.', stop:'Beyond the extension swing.', target:'The king node.',
+   skip:'The regime has flipped to negative.',
+   today:c => `King node ${c.A.king ? c.lv(c.A.king.K) : '–'}.`},
+  {name:'VWAP band reversion', when:'Range day, positive gamma.',
+   trigger:'A touch of VWAP ±2 standard deviations with a rejection candle.',
+   entry:'Fade the band touch.', stop:'Beyond the 3rd band or the swing.', target:'VWAP.',
+   skip:'Bands expanding fast with price walking the band (trend).',
+   today:c => 'Strongest when a band lines up with a gamma level.'},
+  {name:'Midnight Open / Judas fade', when:'London or the NY open makes a false move away from the Midnight Open and fails.',
+   trigger:'Sweep of the session high/low, then a structure shift back toward the Midnight Open.',
+   entry:'FVG after the shift.', stop:'Beyond the Judas swing.', target:'Midnight Open, then the king node.',
+   skip:'Red-folder release still ahead in the session.',
+   today:c => 'Midnight Open comes from your MT5 snapshot in the Pre-Market dashboard.'},
+  {name:'Wall-to-wall range with SMT', when:'Positive gamma with clear walls on both sides.',
+   trigger:'NQ makes a new low near the put wall that ES or YM does not confirm (or a new high near the call wall that they do not confirm).',
+   entry:'1-min structure shift after the divergence.', stop:'Beyond the extreme.', target:'King node, then the opposite wall.',
+   skip:'All three indices make the new extreme together.',
+   today:c => `Range: ${c.A.putWall ? c.lv(c.A.putWall.K) : '–'} to ${c.A.callWall ? c.lv(c.A.callWall.K) : '–'}.`}
+];
+function modelCard(m, c){
+  return `<details class="model"><summary>${m.name}</summary><dl>
+    <dt>When</dt><dd>${m.when}</dd><dt>Trigger</dt><dd>${m.trigger}</dd><dt>Entry</dt><dd>${m.entry}</dd>
+    <dt>Stop</dt><dd>${m.stop}</dd><dt>Target</dt><dd>${m.target}</dd><dt>Skip if</dt><dd>${m.skip}</dd>
+    ${c ? `<dt>Today</dt><dd class="today">${m.today(c)}</dd>` : ''}</dl></details>`;
+}
+
+// ---------- history ----------
+function recId(A){ return `${Math.round(A.fileUtc)}|${A.S}`; }
+function saveHistory(A){
+  const hist = store.get('gamma-history', []);
+  const id = recId(A);
+  const old = hist.find(h => h.id === id);
+  const rec = {id, fileUtc:A.fileUtc, S:A.S, flip:A.flip, king:A.king ? A.king.K : null, callWall:A.callWall ? A.callWall.K : null,
+    putWall:A.putWall ? A.putWall.K : null, net:A.net, em:A.em, pcr:A.pcr, reg:regimeAt(A.S, A).key, notes: old ? old.notes : {}, oiMap:A.oiMap};
+  const out = hist.filter(h => h.id !== id).concat([rec]).sort((a, b) => a.fileUtc - b.fileUtc).slice(-40);
+  if(!store.set('gamma-history', out)){ out.forEach((h, i) => { if(i < out.length - 5) delete h.oiMap; }); store.set('gamma-history', out); }
+  return out;
+}
+function prevRec(hist, A){ const p = hist.filter(h => h.fileUtc < A.fileUtc - 3600e3); return p.length ? p[p.length - 1] : null; }
+function oiChanges(A, prev){
+  if(!prev || !prev.oiMap) return null;
+  const pm = new Map(prev.oiMap.map(r => [r[0], r]));
+  const rows = A.oiMap.map(([K, c, p]) => { const q = pm.get(K); return {K, dc: c - (q ? q[1] : 0), dp: p - (q ? q[2] : 0)}; });
+  return {date:prev.fileUtc, calls:[...rows].sort((a, b) => b.dc - a.dc).slice(0, 5), puts:[...rows].sort((a, b) => b.dp - a.dp).slice(0, 5),
+    callsCut:[...rows].sort((a, b) => a.dc - b.dc).slice(0, 3), putsCut:[...rows].sort((a, b) => a.dp - b.dp).slice(0, 3)};
+}
+
+// ---------- write-up ----------
+function writeups(A, inp, c, plan, hist){
+  const rk = c.reg.key, R = REG[rk];
+  const cot = cotRead(inp), ln = lean(inp);
+  const flipTxt = A.flip != null ? c.lv(A.flip) : 'none within ±12%';
+  const dist = A.flip != null ? `${fmt(Math.abs(c.P - A.flip))} points (${(Math.abs(c.P / A.flip - 1) * 100).toFixed(2)}%) ${c.P < A.flip ? 'below' : 'above'} the flip` : '';
+  const openP = A.openUtc;
+  const sec = {};
+  sec.pm = `
+    <p><b>Options-flow input for the dashboard:</b> <span class="badge ${R.cls}">${R.name}</span> Price is ${dist || 'not near a flip'}; flip at ${flipTxt}; net exposure ${fmtUSD(A.net)} per 1% move.</p>
+    <ul>
+      <li><b>How it changes the dashboard read.</b> ${rk === 'neg' ? 'In negative gamma a "Buy-side" or "Sell-side confluence" label can carry further than usual, and mean reversion to the Midnight Open is less reliable. Give the confluence direction more room and use wider stops.' : rk === 'pos' ? 'In positive gamma expect reversion toward the Midnight Open and the king node. Treat confluence labels as a reason to fade extremes in that direction, not to chase.' : 'Near the flip the regime can change during the session. Treat the confluence label as provisional until price settles on one side of the flip.'}</li>
+      <li><b>Red-folder releases.</b> ${inp.red === 'yes' ? `Event at ${inp.redTime || 'the listed time'} NY. ` : 'None entered. '}${rk === 'neg' ? 'In negative gamma releases tend to extend: let the spike print, then trade the 5-min displacement (High-impact news model) with half size for 15 minutes.' : 'In positive gamma release spikes usually get faded back toward the king node once the first minutes pass.'}</li>
+      <li><b>DXY and US10Y gate.</b> If both are rising past your thresholds while the regime is negative, the downside path takes priority. If the gate is quiet and price reclaims the flip, the positive-gamma range plan applies.</li>
+      <li><b>HTF dealing range fields.</b> You can type the put wall ${A.putWall ? c.lv(A.putWall.K) : '–'} as the range low, the call wall ${A.callWall ? c.lv(A.callWall.K) : '–'} as the range high, and the king node ${A.king ? c.lv(A.king.K) : '–'} as the target array. Premium and discount then read against the options map.</li>
+      <li><b>Draw on your MT5 chart.</b> ${c.L.filter(l => ['flip','king','call','put'].includes(l.kind)).map(l => `${l.labels[0]} ${c.lv(l.K)}`).join('; ')}. USTEC needs its own offset: compare USTEC with NDX at one moment and put that in the offset box when your chart is USTEC.</li>
+    </ul>`;
+  const fam = rk === 'neg' ? NEG_MODELS : rk === 'pos' ? POS_MODELS : [];
+  sec.pb = `
+    <p><b>Rule:</b> ${rk === 'neg' ? 'Negative gamma, so use breakout and continuation models. Do not fade walls unless price reclaims the flip.' : rk === 'pos' ? 'Positive gamma, so use fade and range models. Do not chase breakouts unless two 5-min closes hold beyond a wall.' : 'Near the flip, so no fades and no breakouts until two 30-min closes settle on one side. Half size.'}</p>
+    ${fam.length ? `<p>Shortlist for today (pick at most two):</p><ul>${fam.slice(0, 5).map(m => `<li><b>${m.name}</b>: <span class="today">${m.today(Object.assign({A}, c))}</span></li>`).join('')}</ul>` : `<p>Above the flip ${A.flip != null ? c.lv(A.flip) : ''}: switch to the positive list. Below it: switch to the negative list. Both lists are in the model library below.</p>`}
+    <p><b>Session timing (PKT):</b> open ${pkt(openP)}, opening range ends ${pkt(openP + 30*60e3)}, IB locks ${pkt(openP + 60*60e3)}, Silver Bullet ${pkt(openP + 30*60e3)} to ${pkt(openP + 90*60e3)}, lunch ${pkt(openP + 150*60e3)} to ${pkt(openP + 240*60e3)}, PM reversal window ${pkt(openP + 270*60e3)}, power hour ${pkt(openP + 330*60e3)} to ${pkt(openP + 390*60e3)}.</p>`;
+  const cell = MATRIX[rk][cot.crowd];
+  const crowdTxt = cot.crowd === 'unknown' ? 'COT index not entered' : `Leveraged Funds COT index ${fmt(cot.idx)}: ${cot.crowd === 'long' ? 'crowded long (80 to 100)' : cot.crowd === 'short' ? 'crowded short (0 to 20)' : 'not crowded (20 to 80)'}`;
+  const hl = (r, k) => (r === rk || (rk === 'tr' && false)) && k === cot.crowd ? ' class="hl"' : '';
+  sec.cot = `
+    <p><b>Where they overlap: regime.</b> COT gives the positioning regime (who is crowded), gamma gives the volatility regime (whether moves get dampened or amplified). ${crowdTxt}; last week funds ${inp.cotChg === 'up' ? 'added longs' : inp.cotChg === 'down' ? 'sold or added shorts' : 'barely changed'}; Asset Managers ${inp.amTrend === 'up' ? 'rising' : inp.amTrend === 'down' ? 'falling' : 'flat'}.</p>
+    <p class="today"><b>Today's combined read:</b> ${cell}</p>
+    <table><tr><th></th><th>Positive gamma (above flip)</th><th>Negative gamma (below flip)</th></tr>
+      <tr><th>Funds crowded short</th><td${hl('pos','short')}>${MATRIX.pos.short}</td><td${hl('neg','short')}>${MATRIX.neg.short}</td></tr>
+      <tr><th>Funds not crowded</th><td${hl('pos','neutral')}>${MATRIX.pos.neutral}</td><td${hl('neg','neutral')}>${MATRIX.neg.neutral}</td></tr>
+      <tr><th>Funds crowded long</th><td${hl('pos','long')}>${MATRIX.pos.long}</td><td${hl('neg','long')}>${MATRIX.neg.long}</td></tr></table>
+    <ul>
+      <li><b>Squeeze fuel.</b> ${inp.cotChg === 'down' || cot.crowd === 'short' ? `Funds are short or getting shorter. If price reclaims ${A.king ? 'the king node ' + c.lv(A.king.K) : 'the nearest call level'} in negative gamma, short covering and dealer hedging push the same way: that is the setup for an upside gamma squeeze.` : inp.cotChg === 'up' || cot.crowd === 'long' ? `Funds are long or getting longer. A loss of ${A.putWall ? 'the put wall ' + c.lv(A.putWall.K) : 'the nearest put level'} in negative gamma can turn into long liquidation.` : 'No strong fuel from fund positioning this week.'}</li>
+      <li><b>Lean from both pages:</b> ${ln.dir === 'none' ? 'none: trade the first accepted break.' : ln.dir === 'bull' ? 'upside.' : 'downside.'} ${ln.why.length ? '(' + ln.why.join('; ') + '.)' : ''}</li>
+      <li><b>Index bands.</b> Read the COT index as 0 to 20 crowded short, 20 to 80 normal, 80 to 100 crowded long.</li>
+      <li><b>Do not mix the two "dealers".</b> The COT Dealer/Intermediary net short is mostly hedging and basis business in futures; it says nothing about whether options dealers are long or short gamma.</li>
+      <li><b>Timing.</b> COT is weekly (Tuesday positions, released Friday, so 3 or more days old). Gamma changes daily. Set the bias on the weekend, use gamma each morning as the map.</li>
+    </ul>`;
+  const ch = oiChanges(A, prevRec(hist, A));
+  sec.oi = `
+    <p><b>Put/call open interest ratio ${A.pcr.toFixed(2)}</b> (${fmtK(A.poi)} puts vs ${fmtK(A.coi)} calls): ${A.pcr > 1.2 ? 'put-heavy: the market is well hedged, so a rally can be helped by hedges being unwound.' : A.pcr < 0.8 ? 'call-heavy: upside is crowded; disappointment can unwind quickly.' : 'balanced.'} Puts hold ${pct(A.putDeltaShare)} of open delta.</p>
+    <ul>
+      <li><b>Open-interest walls vs gamma walls.</b> Most contracts above: ${A.callOI ? c.lv(A.callOI.K) + ' (' + fmtK(A.callOI.coi) + ' calls)' : '–'}; below: ${A.putOI ? c.lv(A.putOI.K) + ' (' + fmtK(A.putOI.poi) + ' puts)' : '–'}. Portals that show these as walls count contracts; this page's walls weigh gamma, which is what dealers hedge near the price. For intraday use the gamma walls; far open-interest strikes are positioning, not today's levels.</li>
+      <li><b>Largest open interest overall.</b> Calls: ${A.topCallOI.slice(0, 4).map(s => `${fmt(s.K)} (${fmtK(s.coi)})`).join(', ')}. Puts: ${A.topPutOI.slice(0, 4).map(s => `${fmt(s.K)} (${fmtK(s.poi)})`).join(', ')}.</li>
+      <li><b>Expiry concentration.</b> The next expiry (${A.nextExp}) carries ${pct(A.conc.next)} of all gamma, the next 7 days ${pct(A.conc.week)}. The largest single expiry is ${A.conc.biggest || '–'}${A.conc.biggestP < 0 ? ' (put-heavy)' : ''}: levels can shift noticeably after each of these expires, so upload a new file the next day.</li>
+      <li><b>Max pain</b> for ${A.nextExp}: ${c.lv(A.maxPain)}. Its pull is weak and mostly felt on the afternoon of that expiry.</li>
+      <li><b>Change since your previous upload.</b> ${ch ? `Compared with ${fmtDate(ch.date, 5)}: most new calls at ${ch.calls.filter(r => r.dc > 0).map(r => `${fmt(r.K)} (+${fmtK(r.dc)})`).join(', ') || 'none'}; most new puts at ${ch.puts.filter(r => r.dp > 0).map(r => `${fmt(r.K)} (+${fmtK(r.dp)})`).join(', ') || 'none'}. Strikes where interest grows are where the market is placing new bets: expect reactions there.` : 'Upload a file on the next trading day to see where new contracts were added.'}</li>
+    </ul>`;
+  return sec;
+}
+
+// ---------- render ----------
+function render(){
+  if(!A){ $('out').innerHTML = ''; return; }
+  const inp = readInputs();
+  store.set('gamma-inputs', inp);
+  const c = context(A, inp);
+  const rk = c.reg.key, R = REG[rk];
+  const plan = buildPaths(A, inp, c);
+  const hist = store.get('gamma-history', []);
+  const ln = lean(inp), cot = cotRead(inp);
+  const pv = parseFloat(inp.contract) || 2, maxRisk = parseFloat(inp.maxRisk);
+  const riskPer = plan.stopPts * pv;
+  const qty = isFinite(maxRisk) && maxRisk > 0 ? Math.floor(maxRisk / riskPer * (rk === 'pos' ? 1 : 0.5) || 0) : null;
+  const order = ln.dir === 'bear' ? ['bear','bull'] : ln.dir === 'bull' ? ['bull','bear'] : ['bear','bull'];
+  const paths = plan.paths.slice().sort((a, b) => order.indexOf(a.side) - order.indexOf(b.side));
+  const ws = writeups(A, inp, c, plan, hist);
+  const rec = hist.find(h => h.id === recId(A)) || {notes:{}};
+  const markersNDX = [
+    {x:A.flip, label:'Flip ' + fmt(A.flip), color:'#e3b341', dash:true},
+    A.king && {x:A.king.K, label:'King ' + fmt(A.king.K), color:'#a371f7'},
+    A.callWall && {x:A.callWall.K, label:'Call wall ' + fmt(A.callWall.K), color:'#3fb950'},
+    A.putWall && {x:A.putWall.K, label:'Put wall ' + fmt(A.putWall.K), color:'#f85149'},
+    {x:c.P, label:'Price ' + fmt(c.P), color:'#58a6ff', dash:true}
+  ];
+  const strikesView = A.strikes.filter(s => Math.abs(s.K / A.S - 1) <= 0.07);
+  const xmin = A.S * 0.93, xmax = A.S * 1.07;
+
+  const tagOf = p => (rk === 'tr' || ln.dir === 'none') ? 'conditional' : p === paths[0] ? 'primary' : 'alternate';
+  const pathHtml = p => `<div class="path ${p.side}"><h4>${p.name}<span class="tag">${tagOf(p)}</span></h4><dl>
+      <dt>Trigger</dt><dd>${p.trigger}</dd><dt>Entry</dt><dd>${p.entry}</dd><dt>Stop</dt><dd>${p.stop}</dd>
+      <dt>Targets</dt><dd>${p.targets.join(' → ')}</dd><dt>Invalid if</dt><dd>${p.invalid}</dd></dl></div>`;
+
+  const openP = A.openUtc;
+  $('out').innerHTML = `
+  <section class="card">
+    <div class="flex" style="justify-content:space-between"><h2 style="margin:0">3. Today's read</h2>
+      <span class="note">File: ${fmtDate(A.fileUtc, 5)} ${pkt(A.fileUtc)} PKT · measured at ${A.mode === 'file' ? 'file time' : (A.live ? 'file time (session live)' : 'next open ' + fmtDate(A.refUtc, nyOffset(A.refUtc)) + ' ' + nyt(A.refUtc) + ' NY')} · ${fmt(A.count)} contracts</span></div>
+    <p style="margin-top:10px"><span class="badge ${R.cls}">${R.name}</span> <span class="mut">${R.short}. ${R.family}.</span></p>
+    ${c.hasBasis ? '' : '<p class="amb">Offset not set: levels are in NDX index points. Enter your chart\'s offset in step 2 to see them in ' + c.chart + ' prices.</p>'}
+    <div class="stats">
+      <div class="stat"><div class="k">Price (NDX)</div><div class="v">${fmt(c.P)}</div><div class="s">${c.hasBasis ? fmt(c.P + c.basis) + ' ' + c.chart : 'file spot'}</div></div>
+      <div class="stat"><div class="k">Net gamma</div><div class="v ${A.net < 0 ? 'neg' : 'pos'}">${fmtUSD(A.net)}</div><div class="s">per 1% move · calls ${fmtUSD(A.cg)}, puts ${fmtUSD(A.pg)}</div></div>
+      <div class="stat"><div class="k">Gamma flip</div><div class="v amb">${fmt(A.flip)}</div><div class="s">${A.flip != null ? (c.P < A.flip ? fmt(A.flip - c.P) + ' pts above price' : fmt(c.P - A.flip) + ' pts below price') : 'none in ±12%'}</div></div>
+      <div class="stat"><div class="k">King node</div><div class="v" style="color:#a371f7">${A.king ? fmt(A.king.K) : '–'}</div><div class="s">largest net gamma: magnet</div></div>
+      <div class="stat"><div class="k">Call wall</div><div class="v pos">${A.callWall ? fmt(A.callWall.K) : '–'}</div><div class="s">largest call gamma above</div></div>
+      <div class="stat"><div class="k">Put wall</div><div class="v neg">${A.putWall ? fmt(A.putWall.K) : '–'}</div><div class="s">largest put gamma below</div></div>
+      <div class="stat"><div class="k">Expected move (1 day)</div><div class="v blu">±${fmt(A.em)}</div><div class="s">ATM IV ${(A.atmIV * 100).toFixed(1)}%${A.straddle ? ' · straddle ' + fmt(A.straddle) : ''}</div></div>
+      <div class="stat"><div class="k">25-delta skew</div><div class="v">${A.skew ? (A.skew.v >= 0 ? '+' : '') + A.skew.v.toFixed(1) + ' pts' : '–'}</div><div class="s">${A.skew ? (A.skew.v > 3 ? 'puts rich: downside hedging demand' : A.skew.v < 0 ? 'calls rich: upside chase' : 'mild') + ' · ' + A.skew.exp : ''}</div></div>
+      <div class="stat"><div class="k">Put/call OI</div><div class="v">${A.pcr.toFixed(2)}</div><div class="s">puts ${pct(A.putDeltaShare)} of open delta</div></div>
+    </div>
+  </section>
+
+  <section class="card"><h2>4. Level map</h2>
+    ${chartLadder(A, c)}
+    <table style="margin-top:10px"><tr><th>Level</th><th class="num">${c.hasBasis ? c.chart : 'NDX'}</th><th class="num">NDX</th><th class="num">From price</th><th>Use</th></tr>
+    ${c.L.map(l => `<tr><td style="color:${KIND_COLOR[l.kind]}">${l.labels.join(' · ')}</td><td class="num">${c.ch(l.K)}</td><td class="num">${fmt(l.K)}</td><td class="num">${l.K > c.P ? '+' : ''}${fmt(l.K - c.P)}</td><td class="mut">${
+      l.kind === 'flip' ? 'Regime boundary: above it fade, below it follow breaks' : l.kind === 'king' ? 'Magnet; pins in positive gamma, pivot in negative' : l.kind === 'call' ? 'Resistance or magnet above' : l.kind === 'put' ? 'Support; moves speed up below it' : l.kind === 'em' ? 'Typical daily range edge' : l.kind === 'oi' ? 'Positioning, weaker intraday' : l.kind === 'mp' ? 'Weak expiry-day pull' : 'Secondary level'}</td></tr>`).join('')}</table>
+  </section>
+
+  <section class="card"><h2>5. Trade plan: selection and execution</h2>
+    <p><b>Regime:</b> <span class="badge ${R.cls}">${R.name}</span> · <b>Positioning:</b> ${cot.crowd === 'unknown' ? 'COT not entered' : 'funds ' + (cot.crowd === 'neutral' ? 'not crowded' : 'crowded ' + cot.crowd)} · <b>Lean:</b> ${ln.dir === 'none' ? 'none (trade the first accepted break)' : ln.dir === 'bull' ? '<span class="pos">upside</span>' : '<span class="neg">downside</span>'}</p>
+    <p class="today">${MATRIX[rk][cot.crowd]}</p>
+    ${paths.map(pathHtml).join('')}
+    <div class="grid2">
+      <div><h3>Risk</h3><ul>
+        <li>Stop cap: <b>${plan.stopPts} points</b> (${rk === 'neg' ? '20%' : rk === 'pos' ? '12%' : '15%'} of the expected move). Use the model's structural stop when it is tighter.</li>
+        <li>Risk per contract at the cap: <b>$${fmt(riskPer)}</b> (${pv === 2 ? 'MNQ' : 'NQ'}).</li>
+        <li>${qty == null ? 'Enter a max loss per trade to size the position.' : `Contracts: <b>${qty}</b>${rk === 'pos' ? '' : ' (half size in negative gamma or near the flip)'}${qty === 0 ? `: the stop cap is too large for this max loss. Trade only setups with a structural stop of ${fmt(Math.floor(maxRisk * (rk === 'pos' ? 1 : 0.5) / pv))} points or less${pv === 20 ? ', switch to MNQ,' : ''} or skip.` : ''}.`}</li>
+        <li>Move the stop to break-even at the first target. Stop for the day after 2 losses.</li>
+      </ul></div>
+      <div><h3>Timing (Karachi, ${fmtDate(openP, 5)})</h3><ul>
+        ${inp.red === 'yes' ? `<li><b>Red-folder event ${inp.redTime || ''} NY</b>: no new trade from 2 minutes before until the first 5-min candle after it closes.</li>` : ''}
+        <li>${pkt(openP - 60*60e3)}: final upload and level check.</li>
+        <li>${pkt(openP)}: NY open. Note which side of ${c.R1 ? c.lv(c.R1.K) : 'R1'} and ${c.S1 ? c.lv(c.S1.K) : 'S1'} price opens.</li>
+        <li>${pkt(openP + 30*60e3)} to ${pkt(openP + 90*60e3)}: main window (opening range done, Silver Bullet).</li>
+        <li>${pkt(openP + 150*60e3)} to ${pkt(openP + 240*60e3)}: NY lunch, avoid new trades.</li>
+        <li>${pkt(openP + 270*60e3)} to ${pkt(openP + 390*60e3)}: PM session${rk === 'pos' ? '; king-node pin most likely' : ''}.</li>
+      </ul></div>
+    </div>
+    <h3>Execution checklist</h3>
+    <ol>
+      <li>Levels drawn on the chart in ${c.chart} prices (offset ${c.hasBasis ? fmt(c.basis, 2) : 'not set'}).</li>
+      <li>Pre-Market dashboard checked: NASDAQ label ${inp.pmLabel === 'none' ? 'none' : inp.pmLabel === 'bull' ? 'buy-side' : 'sell-side'}, red-folder ${inp.red === 'yes' ? 'yes' : 'no'}.</li>
+      <li>Wait for the trigger of the ${ln.dir === 'none' ? 'first path to fire' : 'primary path'}; nothing in the first 5 minutes except the opening drive model.</li>
+      <li>Enter only at the model's entry, with the stop placed before or at entry.</li>
+      <li>If price crosses the flip and holds two 30-min closes, the regime changed: re-upload and switch model family.</li>
+      <li>Journal: entry time (GMT+5), regime, model, followed plan yes/no, and whether there was pressure to trade for funds.</li>
+    </ol>
+    <div class="flex"><button type="button" id="copyPlan">Copy plan as text</button><span id="copied" class="note"></span></div>
+  </section>
+
+  <section class="card"><h2>6. Charts</h2>
+    ${chartStrikeBars({items: strikesView.map(s => ({x:s.K, up:s.c, down:s.p})), xmin, xmax, markers:markersNDX, yFmt:fmtUSD, upColor:'#3fb950', downColor:'#f85149',
+      tip:d => `calls ${fmtUSD(d.up)}, puts ${fmtUSD(d.down)}`, title:'Gamma by strike (NDX, $ per 1% move)', legend:'Green: call gamma · Red: put gamma'})}
+    <div style="height:12px"></div>
+    ${chartProfile(A, markersNDX)}
+    <div style="height:12px"></div>
+    ${chartStrikeBars({items: strikesView.map(s => ({x:s.K, up:s.coi, down:-s.poi})), xmin, xmax, markers:markersNDX, yFmt:v => fmtK(Math.abs(v)), upColor:'#2ea043', downColor:'#da3633',
+      tip:d => `${fmt(d.up)} calls, ${fmt(-d.down)} puts`, title:'Open interest by strike (contracts)', legend:'Up: calls · Down: puts'})}
+    <div style="height:12px"></div>
+    ${chartCategory({items: A.expiries.map(e => ({label:e.exp, up:e.c, down:e.p, coi:e.coi, poi:e.poi})), yFmt:fmtUSD, upColor:'#3fb950', downColor:'#f85149',
+      tip:d => `calls ${fmtUSD(d.up)}, puts ${fmtUSD(d.down)}; OI ${fmt(d.coi)} calls, ${fmt(d.poi)} puts`, title:'Gamma by expiry', legend:'Bars that drop away after an expiry change the map'})}
+    <div style="height:12px"></div>
+    ${chartCategory({items: A.expiries.map(e => ({label:e.exp, up:e.coi, down:-e.poi})), yFmt:v => fmtK(Math.abs(v)), upColor:'#2ea043', downColor:'#da3633',
+      tip:d => `${fmt(d.up)} calls, ${fmt(-d.down)} puts`, title:'Open interest by expiry (contracts)', legend:'Up: calls · Down: puts'})}
+  </section>
+
+  <section class="card"><h2>7. What to do with this scan</h2>
+    <p class="note">Generated from this upload. Your notes are saved with this scan and come back when you upload the same file again.</p>
+    ${[['pm','1. Pre-Market dashboard (before the open)'],['pb','2. NQ Playbook (at the open)'],['cot','3. COT: where COT and gamma overlap (regime)'],['oi','4. Open interest']].map(([k, t]) =>
+      `<details open><summary>${t}</summary>${ws[k]}<label style="margin-top:8px">My notes for this scan</label><textarea data-note="${k}">${(rec.notes && rec.notes[k]) || ''}</textarea></details>`).join('')}
+  </section>
+
+  <section class="card"><h2>8. Model library</h2>
+    <p class="note">"Today" lines use this scan's levels. ${rk === 'neg' ? 'Negative list is active.' : rk === 'pos' ? 'Positive list is active.' : 'Near the flip: neither list is active until price settles.'}</p>
+    <div class="grid2">
+      <div><h3 class="neg">Negative gamma: breakout and continuation</h3>${NEG_MODELS.map(m => modelCard(m, Object.assign({A}, c))).join('')}</div>
+      <div><h3 class="pos">Positive gamma: fade and range</h3>${POS_MODELS.map(m => modelCard(m, Object.assign({A}, c))).join('')}
+        <h3 class="amb">Near the flip (transition)</h3>
+        <details class="model"><summary>Acceptance switch</summary><dl><dt>Rule</dt><dd>No fades and no breakouts while price is within ${fmt(c.reg.band)} points of the flip.</dd><dt>Switch</dt><dd>Two consecutive 30-min closes above the flip: positive list. Below: negative list.</dd><dt>Size</dt><dd>Half size until the switch; re-upload a fresh file after it.</dd><dt>Allowed</dt><dd>Turtle soup only at a clear wall with SMT confirmation.</dd></dl></details>
+      </div>
+    </div>
+  </section>
+
+  <section class="card"><h2>9. Scan history</h2>
+    ${hist.length > 1 ? chartHistory(hist) : '<p class="note">The chart appears after your second upload.</p>'}
+    <table style="margin-top:10px"><tr><th>File time (PKT)</th><th class="num">Spot</th><th>Regime</th><th class="num">Flip</th><th class="num">King</th><th class="num">Call wall</th><th class="num">Put wall</th><th class="num">Net gamma</th><th class="num">EM</th><th></th></tr>
+    ${hist.slice().reverse().map(h => `<tr><td>${fmtDate(h.fileUtc, 5)} ${pkt(h.fileUtc)}</td><td class="num">${fmt(h.S)}</td><td>${REG[h.reg] ? REG[h.reg].name : ''}</td><td class="num">${fmt(h.flip)}</td><td class="num">${fmt(h.king)}</td><td class="num">${fmt(h.callWall)}</td><td class="num">${fmt(h.putWall)}</td><td class="num">${fmtUSD(h.net)}</td><td class="num">±${fmt(h.em)}</td><td><button class="sec" data-del="${h.id}" type="button" style="padding:2px 8px">Remove</button></td></tr>`).join('')}
+    </table>
+  </section>`;
+
+  document.querySelectorAll('textarea[data-note]').forEach(t => t.addEventListener('input', () => {
+    const h = store.get('gamma-history', []); const r = h.find(x => x.id === recId(A));
+    if(r){ r.notes = r.notes || {}; r.notes[t.dataset.note] = t.value; store.set('gamma-history', h); }
+  }));
+  document.querySelectorAll('button[data-del]').forEach(b => b.addEventListener('click', () => {
+    store.set('gamma-history', store.get('gamma-history', []).filter(x => x.id !== b.dataset.del)); render();
+  }));
+  $('copyPlan').addEventListener('click', () => {
+    const txt = planText(A, inp, c, paths, plan, ln, qty);
+    const done = () => { $('copied').textContent = 'Copied.'; };
+    if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, () => fallbackCopy(txt, done)); else fallbackCopy(txt, done);
+  });
+}
+function fallbackCopy(txt, done){ const t = document.createElement('textarea'); t.value = txt; document.body.appendChild(t); t.select(); try{ document.execCommand('copy'); done(); } catch(e){} t.remove(); }
+function planText(A, inp, c, paths, plan, ln, qty){
+  const strip = s => String(s).replace(/<[^>]+>/g, '');
+  const R = REG[c.reg.key];
+  const lines = [
+    `NDX/NQ gamma plan · file ${fmtDate(A.fileUtc, 5)} ${pkt(A.fileUtc)} PKT`,
+    `Regime: ${R.name} (${R.short}). Net gamma ${fmtUSD(A.net)}.`,
+    `Flip ${c.lv(A.flip)} · King ${A.king ? c.lv(A.king.K) : '–'} · Call wall ${A.callWall ? c.lv(A.callWall.K) : '–'} · Put wall ${A.putWall ? c.lv(A.putWall.K) : '–'} · EM ±${fmt(A.em)}`,
+    `COT + gamma: ${MATRIX[c.reg.key][cotRead(inp).crowd]}`,
+    `Lean: ${ln.dir}`, ''
+  ];
+  paths.forEach(p => { lines.push(`${p.name.toUpperCase()}`, `  Trigger: ${strip(p.trigger)}`, `  Entry: ${strip(p.entry)}`, `  Stop: ${strip(p.stop)}`, `  Targets: ${p.targets.map(strip).join(' -> ')}`, `  Invalid: ${strip(p.invalid)}`, ''); });
+  lines.push(`Stop cap ${plan.stopPts} pts${qty != null ? ` · contracts ${qty}` : ''}`);
+  return lines.join('\n');
+}
+
+// ---------- wiring ----------
+function handleText(text, name){
+  try{
+    CHAIN = parseChain(text);
+    A = analyse(CHAIN, $('refMode').value);
+    saveHistory(A);
+    store.set('gamma-last', A);
+    $('msg').innerHTML = `<span class="pos">Loaded ${name || 'file'}: NDX ${fmt(A.S, 2)}, ${fmt(A.count)} contracts with open interest.</span>`;
+    render();
+  } catch(e){
+    $('msg').innerHTML = `<span class="err">${e.message}</span>`;
+  }
+}
+function readFile(f){ if(!f) return; $('msg').textContent = 'Reading ' + f.name + '…'; const r = new FileReader(); r.onload = () => handleText(String(r.result), f.name); r.onerror = () => { $('msg').innerHTML = '<span class="err">Could not read the file.</span>'; }; r.readAsText(f); }
+function init(){
+  loadInputs();
+  const drop = $('drop');
+  drop.addEventListener('click', () => $('file').click());
+  $('file').addEventListener('change', e => readFile(e.target.files[0]));
+  ['dragenter','dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave','drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', e => readFile(e.dataTransfer.files[0]));
+  INPUTS.forEach(k => $(k).addEventListener(k === 'refMode' ? 'change' : 'input', () => {
+    if(k === 'refMode'){
+      if(CHAIN){ A = analyse(CHAIN, $('refMode').value); store.set('gamma-last', A); }
+      else if(A){ $('msg').innerHTML = '<span class="amb">Upload the file again to change the measurement time.</span>'; }
+    }
+    render();
+  }));
+  INPUTS.forEach(k => { if($(k).tagName === 'SELECT') $(k).addEventListener('change', render); });
+  $('setBasis').addEventListener('click', () => {
+    const a = parseFloat($('hChart').value), b = parseFloat($('hNdx').value);
+    if(isFinite(a) && isFinite(b)){ $('basis').value = (a - b).toFixed(2); render(); }
+  });
+  const last = store.get('gamma-last', null);
+  if(last && last.profile){ A = last; $('msg').innerHTML = `<span class="mut">Showing your last upload (${fmtDate(A.fileUtc, 5)} ${pkt(A.fileUtc)} PKT). Upload a new file to refresh.</span>`; render(); }
+}
+if(typeof document !== 'undefined' && document.getElementById('out')) init();
+</script>
+</body>
+</html>
