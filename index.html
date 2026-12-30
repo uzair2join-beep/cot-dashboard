@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>CFTC COT Dashboard</title>
-<meta name="description" content="Weekly CFTC Commitments of Traders positioning for financial and commodity futures." />
+<meta name="description" content="CFTC Commitments of Traders positioning for financial and commodity futures, published twice a week." />
 <script src="https://cdn.tailwindcss.com"></script>
 <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
 <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
@@ -39,8 +39,105 @@ const store = {
 
 // CFTC public reporting datasets (verified): TFF Futures Only and Disaggregated Futures Only
 const DATASET = { fin: 'gpe5-46if', com: '72hh-3qpy' };
-const LIMITS = { fin: 320, com: 320 }; // rows per dataset (about 60 weeks for each of five markets)
-const KEEP_WEEKS = 60;
+// Since Dec 16, 2026 the CFTC publishes twice a week, so rows are counted by date span, not by a fixed number of weeks
+const LIMITS = { fin: 1200, com: 1200 }; // rows per dataset (five markets, about 14 months at two reports a week)
+const KEEP_DAYS = 430; // keep about 61 weeks of history per market
+const KEEP_WEEKS = 400; // hard cap on stored reports per market (safety only)
+const DAY = 86400000;
+const dms = d => Date.parse(`${d}T00:00:00Z`);
+const keepRecent = arr => {
+  if (!arr.length) return arr;
+  const cut = dms(arr[arr.length - 1].d) - KEEP_DAYS * DAY;
+  return arr.filter(w => dms(w.d) >= cut).slice(-KEEP_WEEKS);
+};
+// Report closest to a target date and older than a given report (used for 1-week comparisons when reports are 2 to 5 days apart)
+const reportNear = (arr, target, beforeD) => {
+  let best = null, bd = Infinity;
+  arr.forEach(w => {
+    if (w.d >= beforeD) return;
+    const diff = Math.abs(dms(w.d) - dms(target));
+    if (diff < bd || (diff === bd && best && w.d < best.d)) { bd = diff; best = w; }
+  });
+  return best && bd <= 4 * DAY ? best : null;
+};
+const minusDays = (dstr, n) => new Date(dms(dstr) - n * DAY).toISOString().slice(0, 10);
+
+// ---------- CFTC release schedule ----------
+// Weekly until Dec 11, 2026 (Friday release, Tuesday positions). Semiweekly from Dec 16, 2026: Wednesday release covers
+// the previous Monday, Friday release covers the previous Wednesday, both at 3:30 PM ET. Dates from the CFTC release
+// schedule page (tentative); a holiday-delayed release still covers the Monday or Wednesday it belongs to.
+const SEMI_START = '2026-12-16';
+const RELEASES = [
+  '2026-12-16','2026-12-18','2026-12-23','2026-12-30',
+  '2027-01-04','2027-01-06','2027-01-08','2027-01-13','2027-01-15','2027-01-20','2027-01-22','2027-01-27','2027-01-29',
+  '2027-02-03','2027-02-05','2027-02-10','2027-02-12','2027-02-17','2027-02-19','2027-02-24','2027-02-26',
+  '2027-03-03','2027-03-05','2027-03-10','2027-03-12','2027-03-17','2027-03-19','2027-03-24','2027-03-26','2027-03-31',
+  '2027-04-02','2027-04-07','2027-04-09','2027-04-14','2027-04-16','2027-04-21','2027-04-23','2027-04-28','2027-04-30',
+  '2027-05-05','2027-05-07','2027-05-12','2027-05-14','2027-05-19','2027-05-21','2027-05-26','2027-05-28',
+  '2027-06-02','2027-06-04','2027-06-09','2027-06-11','2027-06-16','2027-06-21','2027-06-23','2027-06-25','2027-06-30',
+  '2027-07-02','2027-07-07','2027-07-09','2027-07-14','2027-07-16','2027-07-21','2027-07-23','2027-07-28','2027-07-30',
+  '2027-08-04','2027-08-06','2027-08-11','2027-08-13','2027-08-18','2027-08-20','2027-08-25','2027-08-27',
+  '2027-09-01','2027-09-03','2027-09-08','2027-09-10','2027-09-15','2027-09-17','2027-09-22','2027-09-24','2027-09-29',
+  '2027-10-01','2027-10-06','2027-10-08','2027-10-13','2027-10-15','2027-10-20','2027-10-22','2027-10-27','2027-10-29',
+  '2027-11-03','2027-11-05','2027-11-10','2027-11-15','2027-11-17','2027-11-19','2027-11-24','2027-11-29',
+  '2027-12-01','2027-12-03','2027-12-08','2027-12-10','2027-12-15','2027-12-17','2027-12-22','2027-12-27','2027-12-29',
+];
+const SCHEDULE_END = RELEASES[RELEASES.length - 1];
+const dowOf = dstr => new Date(dms(dstr)).getUTCDay();
+// Positions date a release covers: weekly era = Tuesday 3 days before the Friday; semiweekly = the latest Monday or Wednesday at least 2 days before
+const positionsFor = rel => {
+  if (rel < SEMI_START) return minusDays(rel, 3);
+  let t = dms(rel) - 2 * DAY;
+  for (let i = 0; i < 7; i++) {
+    const g = new Date(t).getUTCDay();
+    if (g === 1 || g === 3) break;
+    t -= DAY;
+  }
+  return new Date(t).toISOString().slice(0, 10);
+};
+// Release dates around a given day: the table where it exists, otherwise every Wednesday and Friday (or every Friday before Dec 16, 2026)
+const releaseList = (fromD, toD) => {
+  const out = [];
+  for (let t = dms(fromD); t <= dms(toD); t += DAY) {
+    const d = new Date(t).toISOString().slice(0, 10);
+    const g = new Date(t).getUTCDay();
+    if (d < SEMI_START) { if (g === 5) out.push(d); }
+    else if (d <= SCHEDULE_END) { if (RELEASES.includes(d)) out.push(d); }
+    else if (g === 3 || g === 5) out.push(d);
+  }
+  return out;
+};
+// Current New York wall clock as a UTC-like timestamp plus its date string
+const nyNow = () => {
+  const p = {};
+  new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .formatToParts(new Date()).forEach(x => { p[x.type] = x.value; });
+  const y = parseInt(p.year, 10), mo = parseInt(p.month, 10) - 1, d = parseInt(p.day, 10);
+  const wall = Date.UTC(y, mo, d, parseInt(p.hour, 10) % 24, parseInt(p.minute, 10));
+  return { wall, day: new Date(Date.UTC(y, mo, d)).toISOString().slice(0, 10) };
+};
+const releasedBy = (rel, now) => rel < now.day || (rel === now.day && now.wall >= dms(rel) + 15.5 * 3600000);
+// Last release that should be out now, and the next one
+const releaseStatus = () => {
+  const now = nyNow();
+  const list = releaseList(minusDays(now.day, 21), minusDays(now.day, -21));
+  const past = list.filter(r => releasedBy(r, now));
+  const next = list.find(r => !releasedBy(r, now)) || null;
+  const last = past.length ? past[past.length - 1] : null;
+  return { last, lastPos: last ? positionsFor(last) : null, next, nextPos: next ? positionsFor(next) : null };
+};
+const fmtDay = dstr => new Date(dms(dstr)).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+// 3:30 PM ET in Karachi time for a release date (ET is UTC-5 in winter, UTC-4 in summer)
+const releasePkt = rel => {
+  const y = parseInt(rel.slice(0, 4), 10);
+  const nth = (m, n) => { const f = new Date(Date.UTC(y, m, 1)).getUTCDay(); return Date.UTC(y, m, 1 + ((7 - f) % 7) + 7 * (n - 1)); };
+  const t = dms(rel) + 15.5 * 3600000;
+  const off = (t >= nth(2, 2) + 7 * 3600000 && t < nth(10, 1) + 6 * 3600000) ? 4 : 5;
+  const pk = new Date(t + (off + 5) * 3600000);
+  const h = pk.getUTCHours(), m = pk.getUTCMinutes();
+  const sameDay = pk.toISOString().slice(0, 10) === rel;
+  return `${(h % 12) || 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'} Karachi${sameDay ? '' : ' next day'}`;
+};
 const AUTO_CHECK_MIN = 30; // while the page is open, check for a new report every 30 minutes
 
 // Column names follow the CFTC variable lists (verified): TFF uses Dealer / Asset_Mgr / Lev_Money, Disaggregated uses Prod_Merc / Swap / M_Money
@@ -225,9 +322,8 @@ const buildSeries = (rows, src) => {
         seen[w.d] = true;
         return true;
       })
-      .sort((a, b) => (a.d < b.d ? -1 : 1))
-      .slice(-KEEP_WEEKS);
-    if (weeks.length >= 1) out[mk.k] = { weeks };
+      .sort((a, b) => (a.d < b.d ? -1 : 1));
+    if (weeks.length >= 1) out[mk.k] = { weeks: keepRecent(weeks) };
   });
   return out;
 };
@@ -237,7 +333,7 @@ const mergeWeeks = (oldW, newW) => {
   const map = {};
   oldW.forEach(w => { map[w.d] = w; });
   newW.forEach(w => { map[w.d] = w; });
-  return Object.values(map).sort((a, b) => (a.d < b.d ? -1 : 1)).slice(-KEEP_WEEKS);
+  return keepRecent(Object.values(map).sort((a, b) => (a.d < b.d ? -1 : 1)));
 };
 
 // Build a week from a "Positions" row; both sums must equal open interest or the week is rejected
@@ -288,21 +384,8 @@ const inRollWindow = (cycle, dstr) => {
   });
 };
 
-// Most recent report date that should already be published (released Fridays 3:30 PM ET for the prior Tuesday)
-const expectedReportDate = () => {
-  const p = {};
-  new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-    .formatToParts(new Date()).forEach(x => { p[x.type] = x.value; });
-  const y = parseInt(p.year, 10);
-  const mo = parseInt(p.month, 10) - 1;
-  const d = parseInt(p.day, 10);
-  const wall = Date.UTC(y, mo, d, parseInt(p.hour, 10) % 24, parseInt(p.minute, 10));
-  const dayStart = Date.UTC(y, mo, d);
-  const dow = new Date(wall).getUTCDay();
-  let back = (dow - 5 + 7) % 7;
-  if (back === 0 && wall < dayStart + 15.5 * 3600000) back = 7;
-  return new Date(dayStart - back * 86400000 - 3 * 86400000).toISOString().slice(0, 10);
-};
+// Most recent positions date that should already be published (semiweekly schedule since Dec 16, 2026)
+const expectedReportDate = () => releaseStatus().lastPos || '';
 
 const SRC_LABEL = { api: 'CFTC API (live download)', paste: 'Pasted CFTC data', seed: 'Preloaded snapshot (offline fallback)' };
 const tipStyle = { backgroundColor: '#1e293b', border: '1px solid #334155', borderRadius: '8px' };
@@ -457,25 +540,39 @@ function COTDashboard() {
 
   const net = (w, name) => (w ? w.c[name].l - w.c[name].s : null);
 
+  // Reports now come 2 to 5 days apart, so changes are shown since the previous report and over about one week
+  const wk = latest ? reportNear(weeks, minusDays(latest.d, 7), latest.d) : null;
+  const gapDays = latest && prev ? Math.round((dms(latest.d) - dms(prev.d)) / DAY) : null;
   let oiChg = null;
   let oiPct = null;
+  let oiWk = null;
+  let oiWkPct = null;
   let rollFlag = false;
   let bigMove = false;
   if (latest && prev) {
     oiChg = latest.oi - prev.oi;
     oiPct = prev.oi ? (oiChg / prev.oi) * 100 : null;
     rollFlag = inRollWindow(mk.cycle, latest.d);
-    bigMove = oiPct !== null && Math.abs(oiPct) >= LARGE_OI_MOVE;
   }
+  if (latest && wk) {
+    oiWk = latest.oi - wk.oi;
+    oiWkPct = wk.oi ? (oiWk / wk.oi) * 100 : null;
+  }
+  // The 8% flag is a one-week rule; fall back to the report-to-report move when there is no week-old report
+  const flagPct = oiWkPct !== null ? oiWkPct : oiPct;
+  bigMove = flagPct !== null && Math.abs(flagPct) >= LARGE_OI_MOVE;
 
   const specNet = net(latest, mk.spec);
   const specPrev = net(prev, mk.spec);
   const specChg = specNet !== null && specPrev !== null ? specNet - specPrev : null;
+  const specWk = specNet !== null && wk ? specNet - net(wk, mk.spec) : null;
 
-  // COT index: where the speculator net sits in its own recent range (needs 12+ weeks)
+  // COT index: where the speculator net sits in its own range over the chosen number of weeks (by date, so it works
+  // the same with one or two reports a week). Needs at least 12 weeks of history.
   let cotIdx = null;
-  const win = weeks.slice(-idxWin);
-  if (win.length >= 12) {
+  const win = latest ? weeks.filter(w => dms(w.d) > dms(latest.d) - idxWin * 7 * DAY) : [];
+  const winSpanWeeks = win.length ? Math.round((dms(win[win.length - 1].d) - dms(win[0].d)) / (7 * DAY)) + 1 : 0;
+  if (win.length >= 12 && winSpanWeeks >= 12) {
     const vals = win.map(w => net(w, mk.spec));
     const lo = Math.min(...vals);
     const hi = Math.max(...vals);
@@ -484,13 +581,31 @@ function COTDashboard() {
   let idxLabel = 'n/a';
   let idxCls = 'text-slate-300';
   if (cotIdx !== null) {
-    if (cotIdx >= 80) { idxLabel = 'Near extreme long'; idxCls = 'text-green-400'; }
-    else if (cotIdx <= 20) { idxLabel = 'Near extreme short'; idxCls = 'text-red-400'; }
-    else { idxLabel = 'Mid-range'; idxCls = 'text-yellow-400'; }
+    if (cotIdx >= 80) { idxLabel = 'Upper band (80 to 100): crowded long'; idxCls = 'text-green-400'; }
+    else if (cotIdx <= 20) { idxLabel = 'Lower band (0 to 20): crowded short'; idxCls = 'text-red-400'; }
+    else { idxLabel = 'Middle band (20 to 80)'; idxCls = 'text-yellow-400'; }
   }
 
-  const expected = expectedReportDate();
+  const rs = releaseStatus();
+  const expected = rs.lastPos || '';
   const isCurrent = latest ? latest.d >= expected : false;
+
+  // One reading per week for the Pre-Market dashboard's three COT boxes (hedgers: Dealer/Intermediary, or Producer/Merchant plus Swap Dealers)
+  const hedgerNet = w => (w ? (mk.type === 'fin' ? net(w, 'Dealer/Intermediary') : net(w, 'Producer/Merchant') + net(w, 'Swap Dealers')) : null);
+  const pm3 = [];
+  if (latest) {
+    let ref = latest;
+    for (let i = 0; i < 3 && ref; i++) {
+      pm3.unshift(ref);
+      ref = reportNear(weeks, minusDays(ref.d, 7), ref.d);
+    }
+  }
+  const pmTrend = pm3.length === 3 ? (() => {
+    const v = pm3.map(hedgerNet);
+    if (v[2] < v[1] && v[1] < v[0]) return 'Fell two weeks running: more fragile';
+    if (v[2] > v[1] && v[1] > v[0]) return 'Rose two weeks running: better supported';
+    return 'Mixed: no two-week trend';
+  })() : null;
 
   const netData = latest ? cats.map((c, i) => ({ category: c.n, net: (latest.c[c.n].l - latest.c[c.n].s) / 1000, long: latest.c[c.n].l / 1000, short: latest.c[c.n].s / 1000, color: CAT_COLORS[i] })) : [];
 
@@ -508,7 +623,8 @@ function COTDashboard() {
     comp.push(rowL, rowS);
   }
 
-  const shown = weeks.slice(-range);
+  const shown = latest ? weeks.filter(w => dms(w.d) > dms(latest.d) - range * 7 * DAY) : [];
+  const loadedWeeks = weeks.length ? Math.round((dms(weeks[weeks.length - 1].d) - dms(weeks[0].d)) / (7 * DAY)) + 1 : 0;
   const trendData = shown.map(w => {
     const o = { date: w.d };
     cats.forEach(c => { o[c.n] = (w.c[c.n].l - w.c[c.n].s) / 1000; });
@@ -527,7 +643,7 @@ function COTDashboard() {
         <div className="mb-6 flex justify-between items-start flex-wrap gap-4">
           <div>
             <h1 className="text-3xl font-bold text-white mb-2">CFTC COT Dashboard</h1>
-            <p className="text-slate-300">Weekly institutional positioning from the CFTC reports. Positions are as of Tuesday and released the following Friday at 3:30 PM ET.</p>
+            <p className="text-slate-300">Institutional positioning from the CFTC reports. Since Dec 16, 2026 the CFTC publishes twice a week at 3:30 PM ET: Wednesday (positions as of Monday) and Friday (positions as of Wednesday). Earlier reports are weekly, as of Tuesday.</p>
           </div>
           <div className="text-right">
             <button
@@ -609,9 +725,10 @@ function COTDashboard() {
             <div className="mb-4 flex flex-wrap items-center gap-3 text-sm">
               <span className="text-slate-300">Report date: <span className="font-semibold text-white">{latest.d}</span> ({mk.exch}, {mk.type === 'fin' ? 'Traders in Financial Futures' : 'Disaggregated'}, futures only)</span>
               <span className={isCurrent ? 'px-2 py-0.5 rounded-full bg-green-900 text-green-300 text-xs' : 'px-2 py-0.5 rounded-full bg-amber-900 text-amber-300 text-xs'}>
-                {isCurrent ? 'Latest published report' : `By the usual schedule a report dated ${expected} is due. If the CFTC still shows ${latest.d}, the release is delayed.`}
+                {isCurrent ? 'Latest published report' : latest.src === 'seed' ? `Offline snapshot only: the newest CFTC report is positions of ${expected}. Press "Update now" on the GitHub page to load it.` : `By the CFTC schedule, the report with positions of ${expected} (released ${rs.last ? fmtDay(rs.last) : ''}) should be out. If the CFTC still shows ${latest.d}, the release is late.`}
               </span>
-              <span className="px-2 py-0.5 rounded-full bg-slate-700 text-slate-200 text-xs">Source: {SRC_LABEL[latest.src] || 'CFTC'} · {weeks.length} weeks</span>
+              {rs.next && <span className="px-2 py-0.5 rounded-full bg-slate-700 text-slate-200 text-xs">Next release: {fmtDay(rs.next)}, 3:30 PM ET ({releasePkt(rs.next)}), positions of {fmtDay(rs.nextPos)}</span>}
+              <span className="px-2 py-0.5 rounded-full bg-slate-700 text-slate-200 text-xs">Source: {SRC_LABEL[latest.src] || 'CFTC'} · {weeks.length} reports, about {loadedWeeks} weeks</span>
               <button onClick={exportCsv} className="px-2 py-0.5 rounded-full bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs">Export CSV</button>
             </div>
 
@@ -623,20 +740,21 @@ function COTDashboard() {
                 <div className="text-xs text-slate-500 mt-1">{mk.exch}, all months combined</div>
               </div>
               <div className="bg-slate-800 p-4 rounded-lg border border-slate-700">
-                <div className="text-slate-400 text-sm mb-1">Weekly OI change</div>
+                <div className="text-slate-400 text-sm mb-1">OI change since previous report</div>
                 <div className={`text-2xl font-bold ${oiChg === null ? 'text-slate-300' : oiChg >= 0 ? 'text-green-400' : 'text-red-400'}`}>{fmtSigned(oiChg)}</div>
-                <div className="text-xs text-slate-500 mt-1">{oiPct === null ? 'n/a' : `${oiPct >= 0 ? '+' : ''}${oiPct.toFixed(2)}% vs ${prev ? prev.d : ''}`}</div>
+                <div className="text-xs text-slate-500 mt-1">{oiPct === null ? 'n/a' : `${oiPct >= 0 ? '+' : ''}${oiPct.toFixed(2)}% vs ${prev ? prev.d : ''} (${gapDays} days)`}</div>
+                <div className="text-xs text-slate-400 mt-1">1-week change: {oiWk === null ? 'n/a' : `${fmtSigned(oiWk)} (${oiWkPct >= 0 ? '+' : ''}${oiWkPct.toFixed(2)}% vs ${wk.d})`}</div>
                 {(rollFlag || bigMove) && (
                   <div className="mt-2 text-xs text-amber-300">
                     {rollFlag ? 'Quarterly roll window: two contract months overlap, so this change is not new money. ' : ''}
-                    {bigMove ? `Move of ${LARGE_OI_MOVE}% or more is unusual: possible roll or expiry effect.` : ''}
+                    {bigMove ? `A one-week move of ${LARGE_OI_MOVE}% or more is unusual: possible roll or expiry effect.` : ''}
                   </div>
                 )}
               </div>
               <div className="bg-slate-800 p-4 rounded-lg border border-slate-700">
                 <div className="text-slate-400 text-sm mb-1">{mk.spec} net</div>
                 <div className={`text-2xl font-bold ${specNet >= 0 ? 'text-green-400' : 'text-red-400'}`}>{fmtSigned(specNet)}</div>
-                <div className="text-xs text-slate-500 mt-1">1-week change {fmtSigned(specChg)}</div>
+                <div className="text-xs text-slate-500 mt-1">Since previous report {fmtSigned(specChg)} · 1-week change {fmtSigned(specWk)}</div>
               </div>
               <div className="bg-slate-800 p-4 rounded-lg border border-slate-700">
                 <div className="flex justify-between items-center mb-1">
@@ -650,9 +768,28 @@ function COTDashboard() {
                   {cotIdx !== null && <span className={idxCls}>{cotIdx >= 80 ? '▲' : cotIdx <= 20 ? '▼' : '●'}</span>}
                   <span className={`text-2xl font-bold ${idxCls}`}>{cotIdx === null ? 'n/a' : cotIdx.toFixed(0)}</span>
                 </div>
-                <div className="text-xs text-slate-500 mt-1">{cotIdx === null ? `Needs 12+ weeks of data (${weeks.length} loaded).` : `${idxLabel}, 0 to 100 over the last ${win.length} weeks`}</div>
+                <div className="text-xs text-slate-500 mt-1">{cotIdx === null ? `Needs 12+ weeks of data (about ${loadedWeeks} loaded).` : `${idxLabel}, 0 to 100 over the last ${idxWin} weeks (${win.length} reports)`}</div>
               </div>
             </div>
+
+            {/* Values for the Pre-Market dashboard */}
+            {pm3.length > 0 && (
+              <div className="bg-slate-800 p-4 rounded-lg border border-slate-700 mb-6">
+                <div className="flex flex-wrap justify-between items-baseline gap-2 mb-2">
+                  <h3 className="text-lg font-bold text-white">For the Pre-Market dashboard: hedger net, one reading per week</h3>
+                  <span className="text-xs text-slate-400">{mk.type === 'fin' ? 'Dealer/Intermediary net' : 'Producer/Merchant + Swap Dealers net (commercials)'} · type into the three boxes, oldest first</span>
+                </div>
+                <div className="grid grid-cols-3 gap-3 max-w-xl">
+                  {pm3.map(w => (
+                    <div key={w.d} className="bg-slate-900 border border-slate-700 rounded p-2">
+                      <div className="text-xs text-slate-400">{w.d}</div>
+                      <div className="text-lg font-mono text-white">{Math.round(hedgerNet(w))}</div>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-xs text-slate-400 mt-2">{pmTrend || 'Needs three weeks of reports.'} Readings are about 7 days apart (the latest report, then the report closest to one week before each), so the dashboard's "two weeks in a row" rule still means two weeks now that reports come twice a week.</p>
+              </div>
+            )}
 
             {/* Latest-week charts */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
@@ -706,7 +843,7 @@ function COTDashboard() {
 
               <div className="bg-slate-800 p-6 rounded-lg border border-slate-700">
                 <h3 className="text-xl font-bold text-white mb-1">Open interest trend</h3>
-                <p className="text-xs text-slate-400 mb-3">Thousands of contracts. {mk.cycle === 'q' ? 'Dashed lines mark quarterly roll windows, where OI is inflated by overlapping contract months.' : 'Large one-week jumps can come from contract rolls or expiries.'}</p>
+                <p className="text-xs text-slate-400 mb-3">Thousands of contracts. {mk.cycle === 'q' ? 'Dashed lines mark quarterly roll windows, where OI is inflated by overlapping contract months.' : 'Large one-week jumps can come from contract rolls or expiries.'} Points are twice a week from Dec 14, 2026.</p>
                 <ResponsiveContainer width="100%" height={240}>
                   <LineChart data={oiData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
@@ -725,7 +862,7 @@ function COTDashboard() {
               <div className="flex flex-wrap justify-between items-start gap-3 mb-3">
                 <div>
                   <h3 className="text-xl font-bold text-white mb-1">Net positioning trend</h3>
-                  <p className="text-xs text-slate-400">Long minus short by trader group, thousands of contracts, weekly. Click a group to hide or show it.</p>
+                  <p className="text-xs text-slate-400">Long minus short by trader group, thousands of contracts, one point per report (weekly, then twice a week from Dec 14, 2026). Click a group to hide or show it.</p>
                 </div>
                 <div className="flex gap-2">
                   {[12, 26, 52].map(r => (
@@ -749,7 +886,7 @@ function COTDashboard() {
                   {cats.map((c, i) => !hidden[c.n] && <Line key={c.n} type="monotone" dataKey={c.n} stroke={CAT_COLORS[i]} strokeWidth={2} dot={shown.length <= 26} />)}
                 </LineChart>
               </ResponsiveContainer>
-              {weeks.length < range && <p className="text-xs text-slate-400 mt-2">Only {weeks.length} weeks are loaded for this market.</p>}
+              {loadedWeeks < range && <p className="text-xs text-slate-400 mt-2">Only about {loadedWeeks} weeks are loaded for this market.</p>}
             </div>
           </>
         )}
@@ -761,7 +898,8 @@ function COTDashboard() {
             <p>All figures come from the CFTC futures-only reports (Traders in Financial Futures for the financial markets; Disaggregated for the commodities). Nothing on this page is placeholder data: if a market shows no data, it has not been loaded.</p>
             <p>On open, the page downloads the latest weeks straight from the CFTC's public data API and saves them in this browser. If the download fails, it falls back to your saved history and to a preloaded snapshot copied from the official CFTC pages (Euro FX, S&amp;P 500, Nasdaq-100 and Dow from July 28 to October 20, 2026; gold, silver, crude and corn for October 13 and 20). Every preloaded week passes a check that total long and total short positions add up to open interest.</p>
             <p>Open interest is shown for all contract months combined. Around a quarterly expiry, both the expiring and the next contract are open, so OI jumps and then falls without any new money arriving. The roll flag is a calendar rule for quarterly markets, and the 8% flag is a general warning, so treat both as prompts to look closer.</p>
-            <p>The COT index places the current speculator net position within its own range over the chosen window (0 is the weakest reading, 100 the strongest). It describes positioning, not a forecast. The report lags: positions are as of Tuesday.</p>
+            <p>The COT index places the current speculator net position within its own range over the chosen window (0 is the weakest reading, 100 the strongest; 0 to 20 crowded short, 80 to 100 crowded long). The window is measured in weeks of calendar time, so it covers the same span whether the CFTC publishes once or twice a week. It describes positioning, not a forecast.</p>
+            <p>Schedule: until Dec 11, 2026 the CFTC released one report each Friday for the prior Tuesday. From Dec 16, 2026 it releases two a week at 3:30 PM ET: Wednesday (positions as of Monday) and Friday (positions as of Wednesday), so the data is two days old instead of three. Federal holidays can move a release by a day or two; the page follows the CFTC's published release calendar through 2027 and assumes Wednesdays and Fridays after that. "Since previous report" compares with the report just before (2 to 5 days earlier); "1-week change" compares with the report closest to 7 days earlier, which matches the old weekly change.</p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
             <a href="https://publicreporting.cftc.gov/" target="_blank" rel="noopener noreferrer" className="bg-blue-900 hover:bg-blue-800 p-3 rounded-lg transition-all text-center text-blue-200 font-semibold text-sm">CFTC Public Reporting Portal</a>
